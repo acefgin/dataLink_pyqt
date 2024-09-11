@@ -1,29 +1,14 @@
-import os, sqlite3
-import paramiko, sqlalchemy
+import os, json
+from pathlib import Path
 import pandas as pd
+import logging
 
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.ticker import (MultipleLocator, AutoMinorLocator)
-     
-from PySide2.QtCore import *
-from PySide2.QtGui import *
-from PySide2.QtWidgets import *
 
 from detectMethods import BITdetectMethods
 
-
-
-def sql2Dataframes():
-    db_name = "cxl.db"
-    table_name = ['Runs', 'TargetResults', 'Readings', 'LysisReadings','AssayDefinitions']
-    dfDict = {}
-
-    engine = sqlalchemy.create_engine("sqlite:///%s" % db_name, execution_options={"sqlite_raw_colnames": True})
-    for table in table_name:
-        df = pd.read_sql_table(table, engine)
-        dfDict[table] = df
-    return dfDict
 
 USER_CANCELLED = 0
 POS = 1
@@ -31,13 +16,14 @@ NEG = 2
 UNDEFINED = 3
 INVALID = 4
 
+RESULT_DICT = {POS: 'POS', NEG: 'NEG', UNDEFINED: 'UNDEFINED', INVALID: 'INVALID'}
+
 class BIT_Runs:
     def __init__(self, dfDict):
         self.dfDict = dfDict
         self.runsInfo = None
         self.getIdList(dfDict)
         self.CHANNELNUM = 5
-        print(self.gs)
     
     def getIdList(self, dfDict):
         runsTb = dfDict['Runs']
@@ -45,7 +31,7 @@ class BIT_Runs:
         self.runsInfo = runsTb.join(assayTb[['Id', 'Name', 'Version']].set_index('Id'), on='AssayDefinitionId', lsuffix='_r', rsuffix='_a')
         self.runsInfo.reset_index()
         for index, row in self.runsInfo.iterrows():
-            if row['Result'] == 0:
+            if row['Result'] == USER_CANCELLED:
                 self.runsInfo.drop(index, inplace=True)
         
         self.fullIdList = self.runsInfo['Id'].values
@@ -106,6 +92,47 @@ class BIT_Runs:
                 voltageDifference = detectReads['ChVolDiff'][i]
                 signal = detectReads['Signals'][i]
                 file.write(f'{well},Target,{targetName},{result},{voltageDifference},'+','.join(map(str, signal))+'\n')
+
+    def jsonBuilder(self, runIdList = None, exportPath = None):
+        if runIdList is None:
+            runIdList = self.fullIdList
+        if exportPath is None:
+            exportPath = Path.cwd()
+        else:
+            exportPath = Path(exportPath)
+        
+        if len(runIdList) == 0:
+            logging.warning("runIdList is empty. No JSON file will be created.")
+            return
+        
+        jsonList = []
+        for runId in runIdList:
+            try:
+                jsonDict = self.dumpRun2Json(runId)
+                if jsonDict:
+                    jsonList.append(jsonDict)
+            except Exception as e:
+                logging.error(f"Failed to dump JSON for run ID {runId}: {e}")
+                continue
+
+        savePath = exportPath / 'json'
+        savePath.mkdir(parents=True, exist_ok=True)
+
+
+        # DeviceSN_SoftwareVersion_#ofRuns.json
+        if jsonList:
+            numOfRuns = len(jsonList)
+            jsonFileName = f'{jsonList[0]["deviceSN"]}_{jsonList[0]["softwareVersion"]}_{numOfRuns} run records.json'
+            jsonFile = savePath / jsonFileName
+            try:
+                with open(jsonFile, 'w') as file:
+                    json.dump(jsonList, file)
+                logging.info(f"JSON file created successfully: {jsonFile}")
+            except Exception as e:
+                logging.error(f"Failed to write JSON file: {e}")
+        else:
+            logging.warning("No valid JSON data to write to file.")
+        return jsonFile
     
     def plotter(self, run):
         plt.style.use('seaborn-v0_8-bright')
@@ -185,24 +212,58 @@ class BIT_Runs:
         run = self.runQuery(int(runId))
         return run
     
+    def _handleNarray(self, arr):
+        if isinstance(arr, np.ndarray):
+            return arr.tolist()
+        else:
+            if isinstance(arr[0], np.ndarray):
+                arr = [i.tolist() for i in arr]
+            return arr
+
+    def dumpRun2Json(self, runId):
+        run = self.getRun(runId)
+        testInfo, _, detectReads = run
+        sampleId = testInfo['SampleId']
+        barcode = testInfo['Barcode']
+        assayName = testInfo['Assay.Name']
+        overallResult = testInfo['OverallResult']
+        createdDate = testInfo['CreatedDate']
+
+        assayTargets = self._handleNarray(detectReads['Target'])
+        chResult = self._handleNarray(detectReads['ChResult'])
+        detectReadings = self._handleNarray(detectReads['Signals'])
+
+        timeSeies = detectReads['Time']
+        if len(timeSeies) < 10:
+            return None
+
+        # calculate detection period
+        detectionPeriod = round(np.diff(timeSeies).mean()/1000)
+        
+        id = testInfo['RunId']
+        operatorId = testInfo['UserId']
+        deviceSN = testInfo['DeviceSN']
+        softwareVersion = testInfo['SoftwareVersion']
+        jsonDict = {'sampleId': sampleId, 'barcode': barcode, 'assayName': assayName, 'overallResult': overallResult, 'createdDate': createdDate, \
+                    'detectionPeriod': detectionPeriod,'id': id, 'operatorId': operatorId, 'deviceSN': deviceSN, 'softwareVersion': softwareVersion,\
+                    'assayTarget_1': assayTargets[0], 'assayTarget_2': assayTargets[1], 'assayTarget_3': assayTargets[2], 'assayTarget_4': assayTargets[3], 'assayTarget_5': assayTargets[4], \
+                    'chResult_1': chResult[0], 'chResult_2': chResult[1], 'chResult_3': chResult[2], 'chResult_4': chResult[3], 'chResult_5': chResult[4], \
+                    'detectReading_1': detectReadings[0], 'detectReading_2': detectReadings[1], 'detectReading_3': detectReadings[2], 'detectReading_4': detectReadings[3], 'detectReading_5': detectReadings[4]} 
+                        
+        return jsonDict
+    
     def runQuery(self, runId):
         runsTb, targetTb, readsTb = self.dfDict['Runs'], self.dfDict['TargetResults'], self.dfDict['Readings']
         lysisTb, assayTb = self.dfDict['LysisReadings'], self.dfDict['AssayDefinitions']
         
         targetRow = runsTb.loc[runsTb['Id'] == runId]
         
-        sampleId, barcode, createdDate, comments, assayId, OverallResult = targetRow[['SampleId', 'Barcode', 'CreatedDate', 'Comments', 'AssayDefinitionId', 'Result']].values[0]
+        sampleId, barcode, createdDate, comments, assayId, OverallResult, userId, deviceSN, softwareVersion = \
+            targetRow[['SampleId', 'Barcode', 'CreatedDate', 'Comments', 'AssayDefinitionId', 'Result', 'UserId', 'DeviceSN', 'SoftwareVersion']].values[0]
         
         overallResultStr = None
-        
-        if OverallResult == POS:
-            overallResultStr = 'POS'
-        elif OverallResult == NEG:
-            overallResultStr = 'NEG'
-        elif OverallResult == UNDEFINED:
-            overallResultStr = 'UNDEFINED'
-        elif OverallResult == INVALID:
-            overallResultStr = 'INVALID'
+
+        overallResultStr = RESULT_DICT[OverallResult]
         
         assayName = assayTb.loc[assayTb['Id'] == assayId]['Name'].values[0]
         assayVersion = assayTb.loc[assayTb['Id'] == assayId]['Version'].values[0]
@@ -215,6 +276,9 @@ class BIT_Runs:
         Wells = targetTb.loc[targetTb['RunId'] == runId]['Well'].values
         ChLabel = targetTb.loc[targetTb['RunId'] == runId]['Name'].values
         ChResult = targetTb.loc[targetTb['RunId'] == runId]['Result'].values
+        # convert chResult to str
+        ChResult = [RESULT_DICT[i] for i in ChResult]
+
         ChVolDiff = targetTb.loc[targetTb['RunId'] == runId]['VoltageDifference'].values
         
         # temperature
@@ -228,10 +292,10 @@ class BIT_Runs:
         for ch in chList:
             signal = readsTb.loc[readsTb['RunId'] == runId][ch].values
             pdReads.append(signal)
-
+        
 
         testInfo = {'SampleId': sampleId, 'Barcode': barcode, 'CreatedDate': createdDate, 'OverallResult': \
-            overallResultStr, 'Assay.Name': assayName, 'Assay.Version': assayVersion, 'Comments': comments, 'RunId': runId}
+            overallResultStr, 'Assay.Name': assayName, 'Assay.Version': assayVersion, 'Comments': comments, 'RunId': runId, 'UserId':userId, 'DeviceSN': deviceSN, 'SoftwareVersion': softwareVersion}
         lysisReads = [lysisTime, lysisTemp]
         detectReads ={'Time': detectTime, 'CartTemp': cartTemp, 'AdcTemp': adcTemp, 'Signals': pdReads, 'Well': Wells, 'Target': ChLabel, 'ChResult': ChResult, 'ChVolDiff': ChVolDiff}
         

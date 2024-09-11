@@ -1,5 +1,10 @@
-import requests, paramiko, os, stat
-from io import StringIO  
+import requests, paramiko, os, stat, sqlalchemy, json
+from pathlib import Path
+from io import StringIO
+import pandas as pd
+import logging
+
+from runUtils import BIT_Runs
 
 # A wrapper of paramiko.SSHClient to execute command with sudo
 class SshClient:
@@ -102,8 +107,9 @@ def downloadFileFromRemote(host, username, password, source, target):
     sftp.close()
 
 API_BASEURL = "https://bithub-api-v7htgv2i4q-uc.a.run.app/"
+# API_BASEURL = "http://127.0.0.1:5001/cxlnabit/us-central1/bithub_api/"
 
-def getUserSession(email, password):
+def userLogin(email, password):
     url = API_BASEURL + "auth/login"
     data = {
         "email": email,
@@ -111,31 +117,10 @@ def getUserSession(email, password):
     }
     response = requests.post(url, json=data)
     if response.status_code != 202:
-        return 'Invalid email or password'
-    return response.json()['idToken']
-
-def uploadRuns(idToken, runsJson):
-    url = API_BASEURL + "runs"
-    headers = {
-        "Authorization": 'Bearer ' + idToken
-    }
-    response = requests.post(url, json=runsJson, headers=headers)
-    if response.status_code != 201:
-        return 'Failed to upload runs'
-    return response.json()
-
-def fatchRuns(idToken):
-    url = API_BASEURL + "runs"
-    headers = {
-        "Authorization": 'Bearer ' + idToken
-    }
-    response = requests.get(url, headers=headers)
-    if response.status_code != 200:
-        return 'Failed to fetch runs'
-    return response.json()
+        return None, None
+    return response.json()['idToken'], response.json()['uuid']
 
 def downloadDB():
-
     host = '169.254.21.151'
     username = 'torizon'
     password = 'torizon1'
@@ -156,18 +141,85 @@ def downloadDB():
         print('Failed to copy db file')
     ssh.client.exec_command(f'rm {fileSource}')  
 
-def exportToJson():
-    pass
-    
+def sql2Dataframes( db_name = "cxl.db"):
+   
+    table_name = ['Runs', 'TargetResults', 'Readings', 'LysisReadings','AssayDefinitions']
+    dfDict = {}
+
+    engine = sqlalchemy.create_engine("sqlite:///%s" % db_name, execution_options={"sqlite_raw_colnames": True})
+    for table in table_name:
+        df = pd.read_sql_table(table, engine)
+        dfDict[table] = df
+    return dfDict
+
+def createJson():
+    dfDict = sql2Dataframes()
+    bitrunsObj = BIT_Runs(dfDict)
+    bitrunsObj.jsonBuilder()
+
+def uploadRuns(idToken, uuid, runsJson, timeout=30):
+    url = API_BASEURL + "runs"
+    headers = {
+        "Authorization": 'Bearer ' + idToken,
+        "Uuid": uuid,
+        "Content-Type": "application/json"
+    }
+
+    try:
+        with open(runsJson, 'r') as file:
+            data = json.load(file)
+
+        logging.info(f"Uploading {runsJson.name} to {url}")
+        
+        response = requests.post(url, json=data, headers=headers, timeout=timeout)
+        response.raise_for_status()
+        logging.info("Upload successful")
+        return response.json()
+
+    except requests.exceptions.HTTPError as http_err:
+        msg = f"HTTP error occurred: {http_err} - {response.content.decode()}"
+        logging.error(msg)
+        return {"error": msg}
+    except requests.exceptions.RequestException as req_err:
+        msg = f"Error occurred: {req_err}"
+        logging.error(msg)
+        return {"error": msg}
+    except IOError as io_err:
+        msg = f"File error occurred: {io_err}"
+        logging.error(msg)
+        return {"error": msg}
+    except Exception as e:
+        msg = f"An unexpected error occurred: {str(e)}"
+        logging.error(msg)
+        return {"error": msg}
+
+def fatchRuns(idToken, uuid):
+    url = API_BASEURL + "runs"
+    headers = {
+        "Authorization": 'Bearer ' + idToken,
+        "Uuid": uuid
+    }
+    try:
+        response = requests.get(url, headers=headers)
+        response.raise_for_status()
+    except requests.exceptions.HTTPError as http_err:
+        msg = f"HTTP error occurred: {http_err} - {response.content.decode()}"
+        logging.error(msg)
+        return {"error": msg}
+    return response.json()
+
+
 
 if __name__ == "__main__":
-    # print(getUserSession("test@gmail.com", "test123"))
-    # getUserSession = getUserSession("test@gmail.com", "test123")
-    # print(fatchRuns(getUserSession))
-    host = '169.254.21.151'
-    username = 'torizon'
-    password = 'torizon1'
+    userSession, uuid = userLogin("test@gmail.com", "test123")
+    print(fatchRuns(userSession, uuid))
+    
 
-    ssh = SshClient(host, 22, username, password)
-    downloadDB(ssh)
+    # dfDict = sql2Dataframes('./DBs/cxl_test.db')
+    # bitrunsObj = BIT_Runs(dfDict)
+    # runJson = bitrunsObj.jsonBuilder()
+    # uploadRuns(getUserSession, runJson)
+    # idToken = getUserSession("test@gmail.com", "test123")
+    # jsonFileName = Path.cwd() / 'json' / '06787859_1.0.0-rc1_131 run records.json'
+    # uploadRuns(idToken, jsonFileName)
 

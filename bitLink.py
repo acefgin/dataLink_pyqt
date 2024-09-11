@@ -5,7 +5,7 @@ from PySide2.QtGui import *
 from PySide2.QtWidgets import *
 
 from bitLink_ui import Ui_BitLink as BitLink_Form
-from linkUtils import downloadDB, exportToJson, API_BASEURL, getUserSession
+from linkUtils import downloadDB, createJson, API_BASEURL, userLogin, copyDir2Remote, downloadDirFromRemote
 from io import StringIO
 import socket
 
@@ -40,24 +40,27 @@ class SshClient:
                 'err': stderr.readlines(),
                 'retval': stdout.channel.recv_exit_status()}
 
-class UsbCtl_Widget(QWidget, BitLink_Form):
+class BitLink_Widget(QWidget, BitLink_Form):
     def __init__(self, parent=None):
-        super(UsbCtl_Widget, self).__init__(parent)
+        super(BitLink_Widget, self).__init__(parent)
         self.setupUi(self)
         self.host = '169.254.21.151'
         self.username = 'torizon'
         self.password = 'torizon1'
         self.ftp = None
         self.ssh = None
-        self.signInButton.clicked.connect(self.getUserSession)
+        self.userSession = None
+        self.uuid = None
+        self.signInButton.clicked.connect(self.login)
         self.backupButton.clicked.connect(self.backupRuns)
-        self.updateSoftwareButton.clicked.connect(self.startBITos)
+        self.updateSoftwareButton.clicked.connect(self.updateBitos)
         self.loadTemplateButton.clicked.connect(self.uploadTemplate)
         self.downloadLogsButton.clicked.connect(self.downloadLogs)
         self.connectDeviceButton.clicked.connect(self.sshConnect)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.isDeviceConnected)
+        self.timer.timeout.connect(self.isUserLoggedIn)
         self.timer.start(1000)
 
     # check if the connection is alive
@@ -70,43 +73,46 @@ class UsbCtl_Widget(QWidget, BitLink_Form):
             self.connectDeviceButton.setEnabled(False)
         self.timer.start(1000)
 
+    # check if user account loged in
+    def isUserLoggedIn(self):
+        if self.userSession is None:
+            self.backupButton.setEnabled(False)
+            self.updateSoftwareButton.setEnabled(False)
+            self.loadTemplateButton.setEnabled(False)
+            self.downloadLogsButton.setEnabled(False)
+        else:
+            self.backupButton.setEnabled(True)
+            self.updateSoftwareButton.setEnabled(True)
+            self.loadTemplateButton.setEnabled(True)
+            self.downloadLogsButton.setEnabled(True)
+
+    # check if new json file is available for upload
+    def isNewJsonAvailable(self):
+        pass
+
     def sshConnect(self):
         self.ssh = SshClient(self.host, 22, self.username, self.password)
     
     def backupRuns(self):
-        # download the database
-        homeDir = '/var/rootdirs/home/torizon/'
-        dbPath = '/sqlite/cxl.db'
-
-        exportDB = f'docker cp cxldnabit_web:{dbPath} {homeDir}'
-
-        stdin, stdout, stderr = self.ssh.client.exec_command(exportDB)
-
-        print(stdout.read().decode('utf-8'))
-        downloadFileFromRemote(self.host, self.username, self.password, homeDir + 'cxl.db', 'cxl.db')
-
-        # export the runs to json
-        file = 'cxl.db'
+        downloadDB()
+        jsonFile = createJson()
         
-
-        json = exportToJson(file)
 
 
         stdin, stdout, stderr = self.ssh.client.exec_command('docker exec cxldnabit_web rm /adf/P_infestans.xml && docker exec cxldnabit_web rm -rf /templates/instructions/custom/P_infestans')
         ret = self.ssh.execute('systemctl stop figma-compose', sudo=True)
         self.label.setText('IDLE')
     
-    def getUserSession(self):
+    def login(self):
         email = self.emailInput.text()
         password = self.passwordInput.text()
-        self.userSession = getUserSession(email, password)
-        if self.userSession == 'Invalid email or password':
+        self.userSession, self.uuid = userLogin(email, password)
+        if self.userSession is None:
             self.label.setText('Invalid email or password')
         else:
-            self.label.setText('Logged in successfully')
-        print(self.userSession)
+            self.label.setText('Logged in successfully\n' + self.uuid)
     
-    def startBITos(self):
+    def updateBitos(self):
         
         stdin, stdout, stderr = self.ssh.client.exec_command('docker stop $(docker ps -a -q) && docker rm $(docker ps -a -q)')
 
@@ -139,79 +145,11 @@ class UsbCtl_Widget(QWidget, BitLink_Form):
         downloadDirFromRemote(self.host, self.username, self.password, logSource, target)
         
         
-        
-# custom sftp client to allow directory upload
-class MySFTPClient(paramiko.SFTPClient):
-    def put_dir(self, source, target):
-        ''' Uploads the contents of the source directory to the target path. The
-            target directory needs to exists. All subdirectories in source are 
-            created under target.
-        '''
-        for item in os.listdir(source):
-            if os.path.isfile(os.path.join(source, item)):
-                self.put(os.path.join(source, item), '%s/%s' % (target, item))
-            else:
-                self.mkdir('%s/%s' % (target, item), ignore_existing=True)
-                self.put_dir(os.path.join(source, item), '%s/%s' % (target, item))
-    def get_dir(self, remote_dir, local_dir):
-        os.path.exists(local_dir) or os.makedirs(local_dir)
-        dir_items = self.listdir_attr(remote_dir)
-        for item in dir_items:
-            # assuming the local system is Windows and the remote system is Linux
-            # os.path.join won't help here, so construct remote_path manually
-            remote_path = remote_dir + '/' + item.filename
-            name = item.filename.split(' ')[0] + '.csv'
-            local_path = os.path.join(local_dir, name)
-            if stat.S_ISDIR(item.st_mode):
-                self.get_dir(remote_path, local_path)
-            else:
-                self.get(remote_path, local_path)
-
-    # download a file from remote to local
-    def get(self, remote_path, local_path):
-        self.get(remote_path, local_path)
-        
-
-    def mkdir(self, path, mode=511, ignore_existing=False):
-        ''' Augments mkdir by adding an option to not fail if the folder exists  '''
-        try:
-            super(MySFTPClient, self).mkdir(path, mode)
-        except IOError:
-            if ignore_existing:
-                pass
-            else:
-                raise
-
-def copyDir2Remote(host, username, password, source, target):
-    # copy directory
-    transport = paramiko.Transport((host, 22))
-    transport.connect(username=username, password=password)
-    sftp = MySFTPClient.from_transport(transport)
-    sftp.mkdir(target, ignore_existing=True)
-    sftp.put_dir(source, target)
-    sftp.close()
     
-def downloadDirFromRemote(host, username, password, source, target):
-    # copy directory
-    transport = paramiko.Transport((host, 22))
-    transport.connect(username=username, password=password)
-    sftp = MySFTPClient.from_transport(transport)
-
-    sftp.get_dir(source, target)
-    sftp.close()
-
-def downloadFileFromRemote(host, username, password, source, target):
-    # copy file
-    transport = paramiko.Transport((host, 22))
-    transport.connect(username=username, password=password)
-    sftp = MySFTPClient.from_transport(transport)
-    sftp.get(source, target)
-    sftp.close()
-
     
 if __name__ == '__main__':
     import sys
     app = QApplication(sys.argv)
-    Form = UsbCtl_Widget()
+    Form = BitLink_Widget()
     Form.show()
     sys.exit(app.exec_())
