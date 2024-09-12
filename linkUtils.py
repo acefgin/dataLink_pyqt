@@ -118,7 +118,7 @@ def userLogin(email, password):
     response = requests.post(url, json=data)
     if response.status_code != 202:
         return None, None
-    return response.json()['idToken'], response.json()['uuid']
+    return response.json()['idToken'], response.json()['uuid'], response.json()['username']
 
 def downloadDB():
     host = '169.254.21.151'
@@ -152,12 +152,13 @@ def sql2Dataframes( db_name = "cxl.db"):
         dfDict[table] = df
     return dfDict
 
-def createJson():
-    dfDict = sql2Dataframes()
+def createJson(dbPath = 'cxl.db'):
+    dfDict = sql2Dataframes(dbPath)
     bitrunsObj = BIT_Runs(dfDict)
-    bitrunsObj.jsonBuilder()
+    jsonFilePath = bitrunsObj.jsonBuilder()
+    return jsonFilePath, bitrunsObj
 
-def uploadRuns(idToken, uuid, runsJson, timeout=30):
+def uploadRuns(idToken, uuid, runsJson, label=None, timeout=30):
     url = API_BASEURL + "runs"
     headers = {
         "Authorization": 'Bearer ' + idToken,
@@ -170,27 +171,39 @@ def uploadRuns(idToken, uuid, runsJson, timeout=30):
             data = json.load(file)
 
         logging.info(f"Uploading {runsJson.name} to {url}")
+        if label is not None: 
+            label.setText(f"Uploading {runsJson.name} to {url}")
         
         response = requests.post(url, json=data, headers=headers, timeout=timeout)
         response.raise_for_status()
         logging.info("Upload successful")
+        if label is not None:
+            label.setText("Upload successful")
         return response.json()
 
     except requests.exceptions.HTTPError as http_err:
         msg = f"HTTP error occurred: {http_err} - {response.content.decode()}"
         logging.error(msg)
+        if label is not None:
+            label.setText(msg)
         return {"error": msg}
     except requests.exceptions.RequestException as req_err:
         msg = f"Error occurred: {req_err}"
         logging.error(msg)
+        if label is not None:
+            label.setText(msg)
         return {"error": msg}
     except IOError as io_err:
         msg = f"File error occurred: {io_err}"
         logging.error(msg)
+        if label is not None:
+            label.setText(msg)
         return {"error": msg}
     except Exception as e:
         msg = f"An unexpected error occurred: {str(e)}"
         logging.error(msg)
+        if label is not None:
+            label.setText(msg)
         return {"error": msg}
 
 def fatchRuns(idToken, uuid):
@@ -208,18 +221,41 @@ def fatchRuns(idToken, uuid):
         return {"error": msg}
     return response.json()
 
+def extractJsonSubset(input_file, output_file, id_list, id_key='ruid'):
+    """
+    Extract a subset of a JSON file based on a list of IDs and write to a new file.
 
+    Parameters:
+        input_file (str): The path to the input JSON file.
+        output_file (str): The path to the output JSON file.
+        id_list (list): A list of IDs to extract.
+        id_key (str): The key in the JSON objects that holds the ID (default is 'id').
+    """
+    try:
+        # Read the input JSON file
+        with open(input_file, 'r') as f:
+            data = json.load(f)
+
+        # Filter the data to include only entries with the specified IDs
+        subset = [item for item in data if item.get(id_key) in id_list]
+
+        # Write the filtered data to the output file
+        with open(output_file, 'w') as f:
+            json.dump(subset, f, indent=4)
+
+        print(f"Subset successfully written to {output_file}")
+
+    except Exception as e:
+        print(f"Error occurred: {e}") 
 
 if __name__ == "__main__":
-    userSession, uuid = userLogin("test@gmail.com", "test123")
-    print(fatchRuns(userSession, uuid))
+    userSession, uuid = userLogin("test1@gmail.com", "test123")
+    # print(fatchRuns(userSession, uuid))
     
 
     # dfDict = sql2Dataframes('./DBs/cxl_test.db')
     # bitrunsObj = BIT_Runs(dfDict)
     # runJson = bitrunsObj.jsonBuilder()
-    # uploadRuns(getUserSession, runJson)
-    # idToken = getUserSession("test@gmail.com", "test123")
-    # jsonFileName = Path.cwd() / 'json' / '06787859_1.0.0-rc1_131 run records.json'
-    # uploadRuns(idToken, jsonFileName)
+    runJson = Path.cwd() / 'json' / 'TESTNABITA_1.0.0-rc1_test3_22.json'
+    uploadRuns(userSession, uuid, runJson)
 

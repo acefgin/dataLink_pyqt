@@ -244,8 +244,10 @@ class BIT_Runs:
         operatorId = testInfo['UserId']
         deviceSN = testInfo['DeviceSN']
         softwareVersion = testInfo['SoftwareVersion']
-        jsonDict = {'sampleId': sampleId, 'barcode': barcode, 'assayName': assayName, 'overallResult': overallResult, 'createdDate': createdDate, \
-                    'detectionPeriod': detectionPeriod,'id': id, 'operatorId': operatorId, 'deviceSN': deviceSN, 'softwareVersion': softwareVersion,\
+        ruid = f'{deviceSN}-{id}'
+
+        jsonDict = {'ruid': ruid, 'sampleId': sampleId, 'barcode': barcode, 'assayName': assayName, 'overallResult': overallResult, 'createdDate': createdDate, \
+                    'detectionPeriod': detectionPeriod, 'operatorId': operatorId, 'deviceSN': deviceSN, 'softwareVersion': softwareVersion,\
                     'assayTarget_1': assayTargets[0], 'assayTarget_2': assayTargets[1], 'assayTarget_3': assayTargets[2], 'assayTarget_4': assayTargets[3], 'assayTarget_5': assayTargets[4], \
                     'chResult_1': chResult[0], 'chResult_2': chResult[1], 'chResult_3': chResult[2], 'chResult_4': chResult[3], 'chResult_5': chResult[4], \
                     'detectReading_1': detectReadings[0], 'detectReading_2': detectReadings[1], 'detectReading_3': detectReadings[2], 'detectReading_4': detectReadings[3], 'detectReading_5': detectReadings[4]} 
