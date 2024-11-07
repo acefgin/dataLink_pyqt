@@ -68,6 +68,10 @@ class MySFTPClient(paramiko.SFTPClient):
     # download a file from remote to local
     def get_file(self, remote_path, local_path):
         self.get(remote_path, local_path)
+    
+    # upload a file to remote
+    def put_file(self, local_path, remote_path):
+        self.put(local_path, remote_path)
         
 
     def mkdir(self, path, mode=511, ignore_existing=False):
@@ -88,6 +92,32 @@ def copyDir2Remote(host, username, password, source, target):
     sftp.mkdir(target, ignore_existing=True)
     sftp.put_dir(source, target)
     sftp.close()
+
+def copyFile2Remote(host, username, password, source, target):
+    try:
+        transport = paramiko.Transport((host, 22))
+        transport.connect(username=username, password=password)
+        sftp = paramiko.SFTPClient.from_transport(transport)
+        
+        # Get the target directory
+        target_dir = os.path.dirname(target)
+        
+        try:
+            # Try to create directory if it doesn't exist
+            sftp.mkdir(target_dir)
+        except IOError:
+            # Directory might already exist, that's okay
+            pass
+            
+        try:
+            sftp.put(source, target)
+        except IOError as e:
+            raise IOError(f"Failed to copy file: {str(e)}")
+        finally:
+            sftp.close()
+            transport.close()
+    except Exception as e:
+        raise Exception(f"SFTP operation failed: {str(e)}")
     
 def downloadDirFromRemote(host, username, password, source, target):
     # copy directory
@@ -154,6 +184,9 @@ def sql2Dataframes( db_name = "cxl.db"):
 
 def createJson(dbPath = 'cxl.db'):
     dfDict = sql2Dataframes(dbPath)
+    # Check if Runs table is empty
+    if dfDict['Runs'].empty:
+        return None, None
     bitrunsObj = BIT_Runs(dfDict)
     jsonFilePath = bitrunsObj.jsonBuilder()
     return jsonFilePath, bitrunsObj
