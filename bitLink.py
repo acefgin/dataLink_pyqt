@@ -1,5 +1,7 @@
 import paramiko, os, stat
-import requests
+import bitLink_rc
+
+
 from PySide2.QtCore import *
 from PySide2.QtGui import *
 from PySide2.QtWidgets import *
@@ -63,6 +65,8 @@ class BitLink_Widget(QWidget, BitLink_Form):
 
         self.devModeFlag = False
 
+        self.logo.setPixmap(QPixmap(':/CXL-logo-55x55.png'))
+
         self.listWidget.setVisible(False)
         self.exportLogButton.setVisible(False)
         self.loadDbButton.setVisible(False)
@@ -88,14 +92,24 @@ class BitLink_Widget(QWidget, BitLink_Form):
 
     # check if the connection is alive
     def isDeviceConnected(self):
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        result = sock.connect_ex(('169.254.21.151', 22))
-        if result == 0:
-            self.connectDeviceButton.setEnabled(True)
-        else:
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.settimeout(1)  # Set 1 second timeout
+            result = sock.connect_ex((self.host, 22))  # Use self.host instead of hardcoded IP
+            if result == 0:
+                self.connectDeviceButton.setEnabled(True)
+            else:
+                self.connectDeviceButton.setEnabled(False)
+                self.ssh = None
+                self.updateBitOsButton.setEnabled(False)
+                self.uploadTemplateButton.setEnabled(False)
+                self.statusLabel.setText('Device not connected') 
+        except Exception as e:
             self.connectDeviceButton.setEnabled(False)
+            self.statusLabel.setText(f'Connection error: {str(e)}')
+        finally:
+            sock.close()  # Ensure socket is closed
 
-        self.timer.start(1000)
     
     # check if ssh established
     def isSshConnected(self):
@@ -127,8 +141,6 @@ class BitLink_Widget(QWidget, BitLink_Form):
             self.statusLabel.setText('Connected to device')
             if not self.devModeFlag:
                 self.exportRunsButton.setEnabled(True)
-                self.updateBitOsButton.setEnabled(True)
-                self.uploadTemplateButton.setEnabled(True)
                 downloadDB()
                 self.jsonFilePath, self.runsObj = createJson()
                 if self.jsonFilePath is not None:
@@ -137,6 +149,9 @@ class BitLink_Widget(QWidget, BitLink_Form):
                     self.statusLabel.setText('No runs data available')
         except Exception as e:
             self.statusLabel.setText(f'Connection error: {str(e)}')
+            if hasattr(self, 'ssh') and self.ssh is not None:
+                self.ssh.close()
+                self.ssh = None
 
     def login(self):
         email = self.emailInput.text()
@@ -224,69 +239,94 @@ class BitLink_Widget(QWidget, BitLink_Form):
             # Get source filename and verify it's bitos.tar
             filename = os.path.basename(source)
             self.statusLabel.setText(f'Copying {filename} to device...')
+            QApplication.processEvents()
             
             # Create target directory if it doesn't exist and set proper permissions
             target_dir = '/var/rootdirs/home/torizon/'
             target = os.path.join(target_dir, filename)
             
             # Ensure target directory exists
+            ret = self.ssh.execute(f'mkdir -p {target_dir}', sudo=True)
             QApplication.processEvents()
-            self.ssh.execute(f'mkdir -p {target_dir}', sudo=True)
-            self.ssh.execute(f'chmod 777 {target_dir}', sudo=True)
+            
+            ret = self.ssh.execute(f'chmod 777 {target_dir}', sudo=True)
+            QApplication.processEvents()
             
             # Copy file
             try:
-                QApplication.processEvents()
                 copyFile2Remote(self.host, self.username, self.password, source, target)
+                QApplication.processEvents()
             except IOError as e:
                 self.statusLabel.setText(f'Failed to copy file: {str(e)}')
                 return
                 
             # Stop and remove all containers
+            self.statusLabel.setText('Stopping BitOS...')
             QApplication.processEvents()
-            self.ssh.execute('docker stop $(docker ps -a -q) && docker rm $(docker ps -a -q)', sudo=True)
+            
+            ret = self.ssh.execute('docker stop $(docker ps -a -q) && docker rm $(docker ps -a -q)', sudo=True)
+            QApplication.processEvents()
             
             self.statusLabel.setText('Loading new BitOS image...')
-            # Load new image from tar file and get image ID
-            # Load the image and get output
             QApplication.processEvents()
-            ret = self.ssh.execute(f'docker load -i {target}', sudo=True)
             
-            # Get the image ID from the output
-            if ret['out']:
-                # Extract full image name from output like "Loaded image: name:tag"
-                image_name = ret['out'][0].strip().split(': ')[1]
+            # Load new image from tar file and get image ID
+            ret = self.ssh.execute(f'docker load -i {target}', sudo=True)
+            QApplication.processEvents()
+            
+            if not ret['out']:
+                self.statusLabel.setText(f'Failed to load image: {ret["err"]}')
+                return
                 
-                # Get sha256 ID using docker inspect
-                QApplication.processEvents()
-                inspect_ret = self.ssh.execute(f'docker inspect --format="{{{{.Id}}}}" {image_name}', sudo=True)
-                if inspect_ret['out']:
-                    new_image_id = inspect_ret['out'][0].strip() if inspect_ret['out'] else 'unknown'
+            # Extract full image name from output like "Loaded image: name:tag"
+            try:
+                image_name = ret['out'][0].strip().split(': ')[1]
+            except (IndexError, KeyError) as e:
+                self.statusLabel.setText(f'Invalid docker load output: {ret["out"]}')
+                return
+                
+            # Get sha256 ID using docker inspect
+            inspect_ret = self.ssh.execute(f'docker inspect --format="{{{{.Id}}}}" {image_name}', sudo=True)
+            QApplication.processEvents()
+            
+            if not inspect_ret['out']:
+                self.statusLabel.setText(f'Failed to inspect new image: {inspect_ret["err"]}')
+                return
+                
+            new_image_id = inspect_ret['out'][0].strip()
 
             # Get sha256 ID of old image before deleting
             imName = 'cxlthylacine/bitos:1.0_v2MB'
-            QApplication.processEvents()
             ret = self.ssh.execute(f'docker inspect --format="{{{{.Id}}}}" {imName}', sudo=True)
+            QApplication.processEvents()
+            
             old_image_id = ret['out'][0].strip() if ret['out'] else 'unknown'
             
             # Delete old image
+            self.statusLabel.setText('Removing old image...')
             QApplication.processEvents()
+            
             ret = self.ssh.execute(f'docker rmi {old_image_id}', sudo=True)
+            QApplication.processEvents()
 
             # tag the image to cxlthylacine/bitos:1.0_v2MB
-            QApplication.processEvents()
+            
             ret = self.ssh.execute(f'docker tag {new_image_id} cxlthylacine/bitos:1.0_v2MB', sudo=True)
+            QApplication.processEvents()
+            
             ret = self.ssh.execute(f'docker rmi {image_name}', sudo=True)
-
+            QApplication.processEvents()
             
             self.statusLabel.setText('Restarting BitOS...')
-            # Stop and restart docker-compose service
             QApplication.processEvents()
+            
+            # Stop and restart docker-compose service
             ret = self.ssh.execute('systemctl restart docker-compose', sudo=True)
+            QApplication.processEvents()
 
             # Delete the tar file
-            QApplication.processEvents()
             ret = self.ssh.execute(f'rm -rf {target}', sudo=True)
+            QApplication.processEvents()
             
             # Record update time and version info
             timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -304,13 +344,15 @@ class BitLink_Widget(QWidget, BitLink_Form):
             update_cmd = f"""
             echo '{json.dumps(version_info)}' >> {version_log}
             """
+            ret = self.ssh.execute(update_cmd, sudo=True)
             QApplication.processEvents()
-            self.ssh.execute(update_cmd, sudo=True)
             
             self.statusLabel.setText(f'BitOS updated to version: {new_image_id[7:13]}!')
+            QApplication.processEvents()
             
         except Exception as e:
             self.statusLabel.setText(f'Update failed: {str(e)}')
+            QApplication.processEvents()
     
     def uploadTemplate(self):
         dialog = QFileDialog(self, windowTitle='Select package directory')
