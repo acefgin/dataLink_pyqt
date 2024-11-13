@@ -150,7 +150,7 @@ class BIT_Runs:
         x = time / 60000 - 5
         yMin, yMax = 0, 500
 
-        sampleId, barcode, ChLabel, OverallResult = testInfo['SampleId'], testInfo['Barcode'], detectReads['Target'], testInfo['OverallResult']
+        deviceSN, barcode, assayVersion, ChLabel, OverallResult = testInfo['DeviceSN'], testInfo['Barcode'], testInfo['Assay.Version'], detectReads['Target'], testInfo['OverallResult']
         
         assayName = testInfo['Assay.Name']
 
@@ -175,9 +175,9 @@ class BIT_Runs:
         plt.ylabel('Signal (mvs)', fontsize = 19, fontweight = 'bold')
         
         if assayName != 'Dev_Mode':
-            title = f'{sampleId}-{barcode}-{OverallResult}'
+            title = f'{deviceSN}-{barcode}-{assayVersion}'
         else:
-            title = f'{sampleId}-{barcode}-{assayName}'
+            title = f'{deviceSN}-{barcode}-{assayName}'
         plt.title(title, fontsize = 20, fontweight = 'bold')
         box = ax.get_position()
         ax.set_position([box.x0*0.35, box.y0, box.width * 1.2, box.height])
