@@ -14,6 +14,8 @@ import socket, json
 from pathlib import Path
 from datetime import datetime
 
+VERSION = '0.3.0'
+
 # A wrapper of paramiko.SSHClient to execute command with sudo
 class SshClient:
     TIMEOUT = 4
@@ -65,6 +67,7 @@ class BitLink_Widget(QWidget, BitLink_Form):
 
         self.devModeFlag = False
 
+        self.verLabel.setText(f'v{VERSION}')
         self.logo.setPixmap(QPixmap(':/CXL-logo-55x55.png'))
 
         self.listWidget.setVisible(False)
@@ -355,19 +358,55 @@ class BitLink_Widget(QWidget, BitLink_Form):
             QApplication.processEvents()
     
     def uploadTemplate(self):
-        dialog = QFileDialog(self, windowTitle='Select package directory')
-        source = dialog.getExistingDirectory()
-        dirtName = os.path.basename(source)
-        target = '/var/rootdirs/home/torizon/'+ dirtName
-        ADFPath = target + f'/{dirtName}.xml'
-        print(source, dirtName, target, ADFPath)
-        
-        copyDir2Remote(self.host, self.username, self.password, source, target)
-        
-        stdin, stdout, stderr = self.ssh.client.exec_command(f'docker cp {ADFPath} cxldnabit_web:/adf/ && rm -rf {ADFPath} && docker cp {target} cxldnabit_web:/templates/instructions/custom && rm -rf {target}')
-        
-        stdin, stdout, stderr = self.ssh.client.exec_command('echo "Package is uploaded!"')
-        self.statusLabel.setText(stdout.read().decode('utf-8'))
+        try:
+            dialog = QFileDialog(self, windowTitle='Select package directory')
+            source = dialog.getExistingDirectory()
+            if not source:  # User cancelled selection
+                return
+            
+            dirtName = os.path.basename(source)
+            target = '/var/rootdirs/home/torizon/'+ dirtName
+
+            # Find subfolders
+            templateFolderList = [os.path.basename(f.path) for f in os.scandir(source) if f.is_dir()]
+            
+            # Find XML files
+            xml_files = [f for f in os.listdir(source) if f.endswith('.xml')]
+            if not xml_files:
+                self.statusLabel.setText("Error: No XML file found in selected directory")
+                return
+            
+            xmlFile = xml_files[0]
+            ADFPath = target + f'/{xmlFile}'
+            
+            # Copy directory to remote
+            self.statusLabel.setText("Copying files to device...")
+            QApplication.processEvents()
+            copyDir2Remote(self.host, self.username, self.password, source, target)
+
+            # Build upload command
+            uploadCmd = f'docker cp {ADFPath} cxldnabit_web:/adf/'
+            if templateFolderList:
+                folder = templateFolderList[0]
+                path = target + f'/{folder}'
+                uploadCmd += f' && docker cp {path} cxldnabit_web:/templates/instructions/custom'
+            
+            uploadCmd += f' && rm -rf {target}'
+
+            # Execute command
+            self.statusLabel.setText("Uploading template...")
+            QApplication.processEvents()
+            stdin, stdout, stderr = self.ssh.client.exec_command(uploadCmd)
+            
+            # Check command execution result
+            if stderr.read():
+                self.statusLabel.setText("Error uploading template")
+                return
+            
+            self.statusLabel.setText("Template uploaded successfully!")
+            
+        except Exception as e:
+            self.statusLabel.setText(f"Error: {str(e)}")
     
     def toggleDevMode(self):
         if not self.devModeFlag:

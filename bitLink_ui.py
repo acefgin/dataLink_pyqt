@@ -157,11 +157,11 @@ class Ui_BitLink(object):
 
         self.horizontalLayout_4 = QHBoxLayout()
         self.horizontalLayout_4.setObjectName(u"horizontalLayout_4")
-        self.label_5 = QLabel(BitLink)
-        self.label_5.setObjectName(u"label_5")
-        self.label_5.setAlignment(Qt.AlignRight|Qt.AlignTrailing|Qt.AlignVCenter)
+        self.verLabel = QLabel(BitLink)
+        self.verLabel.setObjectName(u"verLabel")
+        self.verLabel.setAlignment(Qt.AlignRight|Qt.AlignTrailing|Qt.AlignVCenter)
 
-        self.horizontalLayout_4.addWidget(self.label_5)
+        self.horizontalLayout_4.addWidget(self.verLabel)
 
         self.devButton = QToolButton(BitLink)
         self.devButton.setObjectName(u"devButton")
@@ -263,7 +263,7 @@ class Ui_BitLink(object):
         self.uploadTemplateButton.setText(QCoreApplication.translate("BitLink", u"Upload Template", None))
         self.uploadRunsButton.setText(QCoreApplication.translate("BitLink", u"Upload Runs to Cloud", None))
         self.summaryButton.setText(QCoreApplication.translate("BitLink", u"Account Summary", None))
-        self.label_5.setText(QCoreApplication.translate("BitLink", u"BitLink-Ver 0.1.0", None))
+        self.verLabel.setText(QCoreApplication.translate("BitLink", u"BitLink-Ver 0.1.0", None))
         self.devButton.setText(QCoreApplication.translate("BitLink", u"...", None))
         self.logo.setText("")
         self.statusLabel.setText(QCoreApplication.translate("BitLink", u"Welcome", None))

@@ -118,7 +118,8 @@ class BIT_Runs:
         savePath = exportPath / 'json'
         savePath.mkdir(parents=True, exist_ok=True)
 
-
+        jsonFile = None
+        
         # DeviceSN_SoftwareVersion_#ofRuns.json
         if jsonList:
             numOfRuns = len(jsonList)
@@ -130,8 +131,10 @@ class BIT_Runs:
                 logging.info(f"JSON file created successfully: {jsonFile}")
             except Exception as e:
                 logging.error(f"Failed to write JSON file: {e}")
+                jsonFile = None
         else:
             logging.warning("No valid JSON data to write to file.")
+        
         return jsonFile
     
     def plotter(self, run):

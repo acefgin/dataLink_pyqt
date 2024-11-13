@@ -189,6 +189,7 @@ def createJson(dbPath = 'cxl.db'):
         return None, None
     bitrunsObj = BIT_Runs(dfDict)
     jsonFilePath = bitrunsObj.jsonBuilder()
+    print(jsonFilePath)
     return jsonFilePath, bitrunsObj
 
 def uploadRuns(idToken, uuid, runsJson, label=None, timeout=30):
