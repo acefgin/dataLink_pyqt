@@ -299,11 +299,33 @@ class BitLink_Widget(QWidget, BitLink_Form):
             new_image_id = inspect_ret['out'][0].strip()
 
             # Get sha256 ID of old image before deleting
-            imName = 'cxlthylacine/bitos:1.0_v2MB'
+            repository = 'cxlthylacine/bitos'
+            # get the tag of the image
+            ret = self.ssh.execute(f'docker images {repository} --format="{{{{.Tag}}}}"', sudo=True)
+            QApplication.processEvents()
+            image_tag = ret['out'][0].strip()
+
+            imName = f'{repository}:{image_tag}'
             ret = self.ssh.execute(f'docker inspect --format="{{{{.Id}}}}" {imName}', sudo=True)
             QApplication.processEvents()
             
             old_image_id = ret['out'][0].strip() if ret['out'] else 'unknown'
+
+            # update the image name in docker-compose.yml
+            imName_digest = f'{imName}@{old_image_id}'
+            common_image = 'cxlthylacine/bitos:v2MB'
+            compose_file = '/var/sota/storage/docker-compose/docker-compose.yml'
+
+            # build the sed command to update cxldnabit service image in docker-compose
+            sed_cmd = (
+                f'sed -i'
+                f' "/^  cxldnabit:/,/^  [a-z]/ '  # Find within cxldnabit service block
+                f's|image: .*|image: {common_image}|"' # Replace image line
+                f' {compose_file}'
+            )
+
+            ret = self.ssh.execute(sed_cmd, sudo=True)
+            QApplication.processEvents()
             
             # Delete old image
             self.statusLabel.setText('Removing old image...')
@@ -312,9 +334,9 @@ class BitLink_Widget(QWidget, BitLink_Form):
             ret = self.ssh.execute(f'docker rmi {old_image_id}', sudo=True)
             QApplication.processEvents()
 
-            # tag the image to cxlthylacine/bitos:1.0_v2MB
+            # tag the image to cxlthylacine/bitos:v2MB
             
-            ret = self.ssh.execute(f'docker tag {new_image_id} cxlthylacine/bitos:1.0_v2MB', sudo=True)
+            ret = self.ssh.execute(f'docker tag {new_image_id} cxlthylacine/bitos:v2MB', sudo=True)
             QApplication.processEvents()
             
             ret = self.ssh.execute(f'docker rmi {image_name}', sudo=True)
@@ -385,13 +407,13 @@ class BitLink_Widget(QWidget, BitLink_Form):
             copyDir2Remote(self.host, self.username, self.password, source, target)
 
             # Build upload command
-            uploadCmd = f'docker cp {ADFPath} cxldnabit_web:/adf/'
+            uploadCmd = f'docker cp \'{ADFPath}\' cxldnabit_web:/adf/'
             if templateFolderList:
                 folder = templateFolderList[0]
                 path = target + f'/{folder}'
-                uploadCmd += f' && docker cp {path} cxldnabit_web:/templates/instructions/custom'
-            
-            uploadCmd += f' && rm -rf {target}'
+                uploadCmd += f' && docker cp \'{path}\' cxldnabit_web:/templates/instructions/custom'
+
+            uploadCmd += f' && rm -rf \'{target}\''
 
             # Execute command
             self.statusLabel.setText("Uploading template...")
