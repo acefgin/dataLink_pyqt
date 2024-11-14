@@ -16,4 +16,4 @@ PyInstaller.__main__.run([
 # remove the build directory
 shutil.rmtree('build')
 # remove the spec file 
-os.remove('./Thy_BitLink.spec')
+os.remove(f'./Thy_BitLink_v{VERSION}.spec')

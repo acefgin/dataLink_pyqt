@@ -80,6 +80,7 @@ class BitLink_Widget(QWidget, BitLink_Form):
         self.exportRunsButton.clicked.connect(self.exportRuns)
         self.uploadRunsButton.clicked.connect(self.backupRuns)
         self.updateBitOsButton.clicked.connect(self.updateBitos)
+        self.resetDbButton.clicked.connect(self.resetDb)
         self.uploadTemplateButton.clicked.connect(self.uploadTemplate)
         self.connectDeviceButton.clicked.connect(self.sshConnect)
         self.devButton.clicked.connect(self.toggleDevMode)
@@ -229,7 +230,40 @@ class BitLink_Widget(QWidget, BitLink_Form):
             extractJsonSubset(self.jsonFilePath, outputFile, selected_ids)
             self.statusLabel.setText(f"Selected items extracted to {outputFile}")
             return outputFile
+    
+    def resetDb(self):
+        # Prompt user to confirm this action would erase all runs data
+        reply = QMessageBox.warning(self, 'WARNING: Database Reset', 
+                                  'WARNING: This action will permanently delete ALL run data and cannot be undone!\n\n'
+                                  'Are you absolutely sure you want to continue?',
+                                  QMessageBox.Yes | QMessageBox.No,
+                                  QMessageBox.No)
+        if reply == QMessageBox.No:
+            return
 
+        # Stop and remove all containers
+        self.statusLabel.setText('Stopping BitOS...')
+        QApplication.processEvents()
+        
+        ret = self.ssh.execute('docker stop $(docker ps -a -q) && docker rm $(docker ps -a -q)', sudo=True)
+        QApplication.processEvents()
+
+        # build command to delete 'sqlite' docker volume on device
+        ret = self.ssh.execute('docker volume rm sqlite', sudo=True)
+        QApplication.processEvents()
+
+        # restart docker-compose service
+        self.statusLabel.setText('Restarting BitOS...')
+        QApplication.processEvents()
+
+        if ret['err']:
+            self.statusLabel.setText(f'Failed to reset database: {ret["err"]}')
+        else:
+            self.statusLabel.setText('Database reset successfully')
+
+        ret = self.ssh.execute('systemctl restart docker-compose', sudo=True)
+        QApplication.processEvents()
+        
     def updateBitos(self):
         try:
             # copy .tar to /var/rootdirs/home/torizon/
