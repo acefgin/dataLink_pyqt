@@ -2,6 +2,7 @@
 logs
 *.log
 *.db
+.env
 
 # Editor directories and files
 __pycache__

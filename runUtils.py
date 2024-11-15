@@ -8,6 +8,9 @@ import numpy as np
 from matplotlib.ticker import (MultipleLocator, AutoMinorLocator)
 
 from detectMethods import BITdetectMethods
+from airtableUtils import AirtableObj, testlogProcess
+
+airtableObj = AirtableObj()
 
 
 USER_CANCELLED = 0
@@ -153,7 +156,7 @@ class BIT_Runs:
         x = time / 60000 - 5
         yMin, yMax = 0, 500
 
-        deviceSN, barcode, assayVersion, ChLabel, OverallResult = testInfo['DeviceSN'], testInfo['Barcode'], testInfo['Assay.Version'], detectReads['Target'], testInfo['OverallResult']
+        deviceSN, barcode, sampleId, assayVersion, ChLabel, OverallResult = testInfo['DeviceSN'], testInfo['Barcode'], testInfo['SampleId'], testInfo['Assay.Version'], detectReads['Target'], testInfo['OverallResult']
         
         assayName = testInfo['Assay.Name']
 
@@ -178,9 +181,9 @@ class BIT_Runs:
         plt.ylabel('Signal (mvs)', fontsize = 19, fontweight = 'bold')
         
         if assayName != 'Dev_Mode':
-            title = f'{deviceSN}-{barcode}-{assayVersion}'
+            title = f'{deviceSN}-{barcode}-{sampleId}-{assayVersion}'
         else:
-            title = f'{deviceSN}-{barcode}-{assayName}'
+            title = f'{deviceSN}-{barcode}-{sampleId}-{assayName}'
         plt.title(title, fontsize = 20, fontweight = 'bold')
         box = ax.get_position()
         ax.set_position([box.x0*0.35, box.y0, box.width * 1.2, box.height])
@@ -207,6 +210,8 @@ class BIT_Runs:
         ax.yaxis.set_major_locator(MultipleLocator(major_locator))
         ax.yaxis.set_major_formatter('{x:.0f}')
         ax.yaxis.set_minor_locator(MultipleLocator(major_locator / 2))
+
+        testlogProcess(title, airtableObj)
 
         return plt, title
                     
