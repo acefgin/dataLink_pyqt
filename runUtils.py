@@ -22,11 +22,12 @@ INVALID = 4
 RESULT_DICT = {POS: 'POS', NEG: 'NEG', UNDEFINED: 'UNDEFINED', INVALID: 'INVALID'}
 
 class BIT_Runs:
-    def __init__(self, dfDict):
+    def __init__(self, dfDict, deviceID_lookup):
         self.dfDict = dfDict
         self.runsInfo = None
         self.getIdList(dfDict)
         self.CHANNELNUM = 5
+        self.deviceID_lookup = deviceID_lookup
     
     def getIdList(self, dfDict):
         runsTb = dfDict['Runs']
@@ -38,6 +39,20 @@ class BIT_Runs:
                 self.runsInfo.drop(index, inplace=True)
         
         self.fullIdList = self.runsInfo['Id'].values
+
+    def get_device_id(self, device_sn):
+        """Look up device ID based on device serial number"""
+        if self.deviceID_lookup is None:
+            return device_sn
+            
+        try:
+            device_id = self.deviceID_lookup.loc[
+                self.deviceID_lookup['Device S/N'] == device_sn, 
+                'Device ID'
+            ].values[0]
+            return device_id
+        except (KeyError, IndexError):
+            return device_sn
     
     def exportRuns(self, runIdList = None , exportPath = None):
         if runIdList is None:
@@ -180,10 +195,11 @@ class BIT_Runs:
         plt.xlabel('Time (mins)', fontsize = 19, fontweight = 'bold')
         plt.ylabel('Signal (mvs)', fontsize = 19, fontweight = 'bold')
         
+        deviceId = self.get_device_id(deviceSN)
         if assayName != 'Dev_Mode':
-            title = f'{deviceSN}-{barcode}-{sampleId}-{assayVersion}'
+            title = f'{deviceId}-{barcode}-{sampleId}-{assayVersion}'
         else:
-            title = f'{deviceSN}-{barcode}-{sampleId}-{assayName}'
+            title = f'{deviceId}-{barcode}-{sampleId}-{assayName}'
         plt.title(title, fontsize = 20, fontweight = 'bold')
         box = ax.get_position()
         ax.set_position([box.x0*0.35, box.y0, box.width * 1.2, box.height])

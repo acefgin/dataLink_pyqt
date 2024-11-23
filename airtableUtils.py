@@ -2,8 +2,16 @@ from pyairtable import Api, Table
 from typing import Dict, List, Optional, Any
 import dotenv
 import os
+import sys
 
-dotenv.load_dotenv()
+def get_env_file_path():
+    """Get path to .env file, supporting both development and packaged environments"""
+    if getattr(sys, 'frozen', False):
+        # If running in packaged environment
+        return os.path.join(sys._MEIPASS, '.env')
+    else:
+        # Development environment
+        return os.path.join(os.path.dirname(__file__), '.env')
 
 class AirtableObj:
     def __init__(self, base_key: str = None, personal_access_token: str = None):
@@ -14,6 +22,7 @@ class AirtableObj:
             base_key: Airtable base ID
             personal_access_token: Airtable personal access token
         """
+        dotenv.load_dotenv(get_env_file_path())
         self.base_key = base_key or os.getenv('AIRTABLE_BASE_KEY')
         self.api = Api(personal_access_token or os.getenv('AIRTABLE_ACCESS_TOKEN'))
     

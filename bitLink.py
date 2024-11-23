@@ -14,7 +14,7 @@ import socket, json
 from pathlib import Path
 from datetime import datetime
 
-VERSION = '0.3.0'
+VERSION = '0.3.1'
 
 # A wrapper of paramiko.SSHClient to execute command with sudo
 class SshClient:
@@ -246,9 +246,6 @@ class BitLink_Widget(QWidget, BitLink_Form):
         QApplication.processEvents()
         
         ret = self.ssh.execute('docker stop $(docker ps -a -q) && docker rm $(docker ps -a -q)', sudo=True)
-        QApplication.processEvents()
-
-        # build command to delete 'sqlite' docker volume on device
         ret = self.ssh.execute('docker volume rm sqlite', sudo=True)
         QApplication.processEvents()
 
@@ -284,8 +281,6 @@ class BitLink_Widget(QWidget, BitLink_Form):
             
             # Ensure target directory exists
             ret = self.ssh.execute(f'mkdir -p {target_dir}', sudo=True)
-            QApplication.processEvents()
-            
             ret = self.ssh.execute(f'chmod 777 {target_dir}', sudo=True)
             QApplication.processEvents()
             
@@ -324,7 +319,6 @@ class BitLink_Widget(QWidget, BitLink_Form):
                 
             # Get sha256 ID using docker inspect
             inspect_ret = self.ssh.execute(f'docker inspect --format="{{{{.Id}}}}" {image_name}', sudo=True)
-            QApplication.processEvents()
             
             if not inspect_ret['out']:
                 self.statusLabel.setText(f'Failed to inspect new image: {inspect_ret["err"]}')
@@ -336,12 +330,10 @@ class BitLink_Widget(QWidget, BitLink_Form):
             repository = 'cxlthylacine/bitos'
             # get the tag of the image
             ret = self.ssh.execute(f'docker images {repository} --format="{{{{.Tag}}}}"', sudo=True)
-            QApplication.processEvents()
             image_tag = ret['out'][0].strip()
 
             imName = f'{repository}:{image_tag}'
             ret = self.ssh.execute(f'docker inspect --format="{{{{.Id}}}}" {imName}', sudo=True)
-            QApplication.processEvents()
             
             old_image_id = ret['out'][0].strip() if ret['out'] else 'unknown'
 
@@ -359,22 +351,16 @@ class BitLink_Widget(QWidget, BitLink_Form):
             )
 
             ret = self.ssh.execute(sed_cmd, sudo=True)
-            QApplication.processEvents()
             
             # Delete old image
             self.statusLabel.setText('Removing old image...')
             QApplication.processEvents()
             
             ret = self.ssh.execute(f'docker rmi {old_image_id}', sudo=True)
-            QApplication.processEvents()
 
             # tag the image to cxlthylacine/bitos:v2MB
-            
-            ret = self.ssh.execute(f'docker tag {new_image_id} cxlthylacine/bitos:v2MB', sudo=True)
-            QApplication.processEvents()
-            
+            ret = self.ssh.execute(f'docker tag {new_image_id} {common_image}', sudo=True)
             ret = self.ssh.execute(f'docker rmi {image_name}', sudo=True)
-            QApplication.processEvents()
             
             self.statusLabel.setText('Restarting BitOS...')
             QApplication.processEvents()
@@ -385,7 +371,6 @@ class BitLink_Widget(QWidget, BitLink_Form):
 
             # Delete the tar file
             ret = self.ssh.execute(f'rm -rf {target}', sudo=True)
-            QApplication.processEvents()
             
             # Record update time and version info
             timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -404,7 +389,6 @@ class BitLink_Widget(QWidget, BitLink_Form):
             echo '{json.dumps(version_info)}' >> {version_log}
             """
             ret = self.ssh.execute(update_cmd, sudo=True)
-            QApplication.processEvents()
             
             self.statusLabel.setText(f'BitOS updated to version: {new_image_id[7:13]}!')
             QApplication.processEvents()

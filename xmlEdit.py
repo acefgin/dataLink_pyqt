@@ -1,0 +1,211 @@
+import paramiko, os, stat
+from io import StringIO
+
+HOST = '169.254.21.151'
+USERNAME = 'torizon'
+PASSWORD = 'torizon1'
+# A wrapper of paramiko.SSHClient to execute command with sudo
+class SshClient:
+    TIMEOUT = 4
+
+    def __init__(self, host, port, username, password, key=None, passphrase=None):
+        self.username = username
+        self.password = password
+        self.client = paramiko.SSHClient()
+        self.client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        if key is not None:
+            key = paramiko.RSAKey.from_private_key(StringIO(key), password=passphrase)
+        self.client.connect(host, port, username=username, password=password, pkey=key, timeout=self.TIMEOUT)
+
+    def close(self):
+        if self.client is not None:
+            self.client.close()
+            self.client = None
+
+    def execute(self, command, sudo=False):
+        feed_password = False
+        if sudo and self.username != "root":
+            command = "sudo -S -p '' %s" % command
+            feed_password = self.password is not None and len(self.password) > 0
+        stdin, stdout, stderr = self.client.exec_command(command)
+        if feed_password:
+            stdin.write(self.password + "\n")
+            stdin.flush()
+        return {'out': stdout.readlines(), 
+                'err': stderr.readlines(),
+                'retval': stdout.channel.recv_exit_status()}
+
+# custom sftp client to allow directory upload
+class MySFTPClient(paramiko.SFTPClient):
+    def put_dir(self, source, target):
+        ''' Uploads the contents of the source directory to the target path. The
+            target directory needs to exists. All subdirectories in source are 
+            created under target.
+        '''
+        for item in os.listdir(source):
+            if os.path.isfile(os.path.join(source, item)):
+                self.put(os.path.join(source, item), '%s/%s' % (target, item))
+            else:
+                self.mkdir('%s/%s' % (target, item), ignore_existing=True)
+                self.put_dir(os.path.join(source, item), '%s/%s' % (target, item))
+    def get_dir(self, remote_dir, local_dir):
+        os.path.exists(local_dir) or os.makedirs(local_dir)
+        dir_items = self.listdir_attr(remote_dir)
+        for item in dir_items:
+            # assuming the local system is Windows and the remote system is Linux
+            # os.path.join won't help here, so construct remote_path manually
+            remote_path = remote_dir + '/' + item.filename
+            name = item.filename.split(' ')[0] + '.csv'
+            local_path = os.path.join(local_dir, name)
+            if stat.S_ISDIR(item.st_mode):
+                self.get_dir(remote_path, local_path)
+            else:
+                self.get(remote_path, local_path)
+
+    # download a file from remote to local
+    def get_file(self, remote_path, local_path):
+        self.get(remote_path, local_path)
+    
+    # upload a file to remote
+    def put_file(self, local_path, remote_path):
+        self.put(local_path, remote_path)
+        
+
+    def mkdir(self, path, mode=511, ignore_existing=False):
+        ''' Augments mkdir by adding an option to not fail if the folder exists  '''
+        try:
+            super(MySFTPClient, self).mkdir(path, mode)
+        except IOError:
+            if ignore_existing:
+                pass
+            else:
+                raise
+
+def sshConnect(host = HOST, username = USERNAME, password = PASSWORD):
+    """
+    Create SSH connection to remote host
+    
+    Args:
+        host: Remote host address
+        username: SSH username 
+        password: SSH password
+        
+    Returns:
+        SshClient: Connected SSH client object
+        
+    Raises:
+        Exception: If connection fails
+    """
+    try:
+        ssh = SshClient(host, 22, username, password)
+        return ssh
+
+    except Exception as e:
+        if ssh is not None:
+            ssh.close()
+        raise e
+
+def downloadFile(filename, source_dir='/home/torizon/'):
+    """
+    Download user defined file from remote host
+    
+    Args:
+        filename: Name of file to download
+        source_dir: Source directory on remote host, defaults to /home/torizon/
+        
+    Returns:
+        None
+    """
+
+    ssh = SshClient(HOST, 22, USERNAME, PASSWORD)
+    
+    # Setup source and target paths
+    source_path = f'{source_dir}{filename}'
+    target_path = os.path.join(os.getcwd(), filename)
+    
+    # Download file using SFTP
+    sftp = MySFTPClient.from_transport(ssh.client.get_transport())
+    try:
+        sftp.get(source_path, target_path)
+    except Exception as e:
+        print(f'Failed to download file: {str(e)}')
+    finally:
+        sftp.close()
+        ssh.close()
+
+def uploadFile(source, target, host = HOST, username = USERNAME, password = PASSWORD):
+    try:
+        transport = paramiko.Transport((host, 22))
+        transport.connect(username=username, password=password)
+        sftp = paramiko.SFTPClient.from_transport(transport)
+        
+        # Get the target directory
+        target_dir = os.path.dirname(target)
+        
+        try:
+            # Try to create directory if it doesn't exist
+            sftp.mkdir(target_dir)
+        except IOError:
+            # Directory might already exist, that's okay
+            pass
+            
+        try:
+            sftp.put(source, target)
+        except IOError as e:
+            raise IOError(f"Failed to copy file: {str(e)}")
+        finally:
+            sftp.close()
+            transport.close()
+    except Exception as e:
+        raise Exception(f"SFTP operation failed: {str(e)}")
+
+def editXml(adfName=None):
+    if adfName is None:
+        targets = [
+            'cxldnabit-sars-cov2-NBSC2.xml',
+            'cxldnabit-sars-cov2-SC2A2.xml',
+            'cxldnabit-sars-cov2-INSC.xml', 
+            'cxldnabit-sars-cov2-EVLT.xml',
+            'cxldnabit-sars-cov2-EVOP.xml',
+            'cxldnabit-sars-cov2-EVRT.xml'
+        ]
+        
+        print("\nAvailable targets:")
+        for i, target in enumerate(targets, 1):
+            print(f"{i}. {target}")
+            
+        while True:
+            try:
+                choice = int(input("\nSelect target number (1-6): "))
+                if 1 <= choice <= 7:
+                    adfName = targets[choice-1]
+                    break
+                print("Please enter a number between 1 and 76")
+            except ValueError:
+                print("Please enter a valid number")
+        if not adfName:
+            adfName = 'cxldnabit-sars-cov2-SC2A2.xml'
+            
+    ssh = sshConnect(HOST, USERNAME, PASSWORD)
+    adfPath = '/adf/'
+
+    # cp file from cxldnabit_web:/adf/{adfName} to /home/torizon/
+    ssh.execute(f'docker cp cxldnabit_web:{adfPath}{adfName} /home/torizon/')
+    downloadFile(adfName)
+
+    # prompt user to edit the xml file
+    input(f"Please edit {adfName} in your text editor, save the file, and press Enter when done...")
+
+    # upload the edited file back to the remote host
+    uploadFile(adfName, '/home/torizon/')
+    ssh.execute(f'docker cp /home/torizon/{adfName} cxldnabit_web:{adfPath}')
+    initFilePath = f'/CxlDnaBit/InitialStartUpDate/adf/{adfName}'
+    ssh.execute(f'docker cp /home/torizon/{adfName} cxldnabit_web:{initFilePath}')
+
+if __name__ == '__main__':
+    editXml()
+
+
+
+
+

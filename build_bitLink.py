@@ -9,6 +9,7 @@ PyInstaller.__main__.run([
     '--onefile',
     '--windowed',
     '--icon=bitLink.ico',
+    '--add-data=.env;.',
     '--distpath=./',
     f'-n=Thy_BitLink_v{VERSION}',
 ])
