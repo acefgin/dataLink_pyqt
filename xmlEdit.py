@@ -1,4 +1,4 @@
-import paramiko, os, stat
+import paramiko, os, stat, socket
 from io import StringIO
 
 HOST = '169.254.21.151'
@@ -159,7 +159,31 @@ def uploadFile(source, target, host = HOST, username = USERNAME, password = PASS
     except Exception as e:
         raise Exception(f"SFTP operation failed: {str(e)}")
 
+# check if the connection is alive
+def isDeviceConnected(host, port=22, timeout=1):
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(timeout)  # Set timeout
+        result = sock.connect_ex((host, port))
+        return result == 0
+    except Exception as e:
+        return False
+    finally:
+        sock.close()  # Ensure socket is closed
+
 def editXml(adfName=None):
+    # Check device connection status and wait for connection
+    while not isDeviceConnected(HOST):
+        print("Device not connected. Please connect the device to continue...")
+        print("Press Ctrl+C to exit")
+        try:
+            # Check connection status every 3 seconds
+            import time
+            time.sleep(3)
+        except KeyboardInterrupt:
+            print("\nProgram terminated")
+            return
+    print("Device connected!")
     if adfName is None:
         targets = [
             'cxldnabit-sars-cov2-NBSC2.xml',
