@@ -54,17 +54,17 @@ class BIT_Runs:
         except (KeyError, IndexError):
             return device_sn
     
-    def exportRuns(self, runIdList = None , exportPath = None):
+    def exportRuns(self, runIdList = None, exportPath = None, axis_range = None):
         if runIdList is None:
             runIdList = self.fullIdList
         if exportPath is None:
             exportPath = os.getcwd()
+        if axis_range is None:
+            axis_range = {'x_max': 30, 'y_max': 500}
             
         for runId in runIdList:
-            
             run = self.getRun(runId)
-            
-            plt, plotTitle = self.plotter(run)
+            plt, plotTitle = self.plotter(run, axis_range)
             self.csvBuilder(run, exportPath, plotTitle)
             
             savePath = os.path.join(exportPath, 'plots')
@@ -155,7 +155,7 @@ class BIT_Runs:
         
         return jsonFile
     
-    def plotter(self, run):
+    def plotter(self, run, axis_range=None):
         plt.style.use('seaborn-v0_8-bright')
 
         plt.rc('axes', linewidth=2)
@@ -168,8 +168,14 @@ class BIT_Runs:
         time = detectReads['Time']
         signalList = detectReads['Signals']
 
+        if axis_range is None:
+            x_max, y_max = 30, 500
+        else:
+            x_max = axis_range.get('x_max', 30)
+            y_max = axis_range.get('y_max', 500)
+        
         x = time / 60000 - 5
-        yMin, yMax = 0, 500
+        yMin = 0
 
         deviceSN, barcode, sampleId, assayVersion, ChLabel, OverallResult = testInfo['DeviceSN'], testInfo['Barcode'], testInfo['SampleId'], testInfo['Assay.Version'], detectReads['Target'], testInfo['OverallResult']
         
@@ -211,18 +217,18 @@ class BIT_Runs:
         Tqs_text = f'Tqs(mins) = Ch1:{featList[0][1]}, Ch2:{featList[1][1]}, Ch3:{featList[2][1]}, Ch4:{featList[3][1]}, Ch5:{featList[4][1]}'
         avgRate_text = f'avgRate(C/10sec) = Ch1:{featList[0][3]}, Ch2:{featList[1][3]}, Ch3:{featList[2][3]}, Ch4:{featList[3][3]}, Ch5:{featList[4][3]}'
         
-        text_location = int(0.9 * yMax)
-        lineSpace = int((yMax - yMin)* 0.1)
+        text_location = int(0.9 * y_max)
+        lineSpace = int((y_max - yMin)* 0.1)
         plt.text(-4, text_location, diffs_text)
         plt.text(-4, text_location - lineSpace, Tqs_text)
         plt.text(-4, text_location - 2 * lineSpace, avgRate_text)
 
-        plt.axis([-5,30, yMin, yMax])
-        ax.xaxis.set_major_locator(MultipleLocator(5))
+        plt.axis([-5, x_max, yMin, y_max])
+        ax.xaxis.set_major_locator(MultipleLocator(x_max/6))
         ax.xaxis.set_major_formatter('{x:.0f}')
-        ax.xaxis.set_minor_locator(MultipleLocator(2.5))
+        ax.xaxis.set_minor_locator(MultipleLocator(x_max/12))
 
-        major_locator = (yMax - yMin) / 10
+        major_locator = (y_max - yMin) / 10
         ax.yaxis.set_major_locator(MultipleLocator(major_locator))
         ax.yaxis.set_major_formatter('{x:.0f}')
         ax.yaxis.set_minor_locator(MultipleLocator(major_locator / 2))

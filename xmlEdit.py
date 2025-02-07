@@ -139,12 +139,20 @@ def uploadFile(source, target, host = HOST, username = USERNAME, password = PASS
         transport.connect(username=username, password=password)
         sftp = paramiko.SFTPClient.from_transport(transport)
         
-        # Get the target directory
+        # If target is a directory, append source filename to target path
+        if target.endswith('/'):
+            target = target + os.path.basename(source)
+            
+        # Get target directory
         target_dir = os.path.dirname(target)
         
         try:
             # Try to create directory if it doesn't exist
-            sftp.mkdir(target_dir)
+            if target_dir:
+                try:
+                    sftp.stat(target_dir)
+                except IOError:
+                    sftp.mkdir(target_dir)
         except IOError:
             # Directory might already exist, that's okay
             pass
@@ -220,16 +228,21 @@ def editXml(adfName=None):
     # prompt user to edit the xml file
     input(f"Please edit {adfName} in your text editor, save the file, and press Enter when done...")
 
-    # upload the edited file back to the remote host
-    uploadFile(adfName, '/home/torizon/')
-    ssh.execute(f'docker cp /home/torizon/{adfName} cxldnabit_web:{adfPath}')
-    initFilePath = f'/CxlDnaBit/InitialStartUpDate/adf/{adfName}'
-    ssh.execute(f'docker cp /home/torizon/{adfName} cxldnabit_web:{initFilePath}')
+    # Upload the edited file back to remote host
+    try:
+        uploadFile(adfName, '/home/torizon/')
+        ssh.execute(f'docker cp /home/torizon/{adfName} cxldnabit_web:{adfPath}')
+        initFilePath = f'/CxlDnaBit/InitialStartUpData/adf/{adfName}'
+        ssh.execute(f'docker cp /home/torizon/{adfName} cxldnabit_web:{initFilePath}')
+    except Exception as e:
+        print(f"Error uploading file: {str(e)}")
+        return
+    
+    # remove the edited file at the remote host
+    ssh.execute(f'rm {initFilePath}')
+
+
+    print("File successfully uploaded and copied to required locations!")
 
 if __name__ == '__main__':
     editXml()
-
-
-
-
-

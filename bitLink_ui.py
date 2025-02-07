@@ -17,9 +17,9 @@ class Ui_BitLink(object):
     def setupUi(self, BitLink):
         if not BitLink.objectName():
             BitLink.setObjectName(u"BitLink")
-        BitLink.resize(597, 331)
-        self.horizontalLayout_7 = QHBoxLayout(BitLink)
-        self.horizontalLayout_7.setObjectName(u"horizontalLayout_7")
+        BitLink.resize(595, 331)
+        self.horizontalLayout_8 = QHBoxLayout(BitLink)
+        self.horizontalLayout_8.setObjectName(u"horizontalLayout_8")
         self.verticalLayout_7 = QVBoxLayout()
         self.verticalLayout_7.setObjectName(u"verticalLayout_7")
         self.displayNameLabel = QLabel(BitLink)
@@ -39,6 +39,7 @@ class Ui_BitLink(object):
         self.loginFrame.setObjectName(u"loginFrame")
         self.verticalLayout_4 = QVBoxLayout(self.loginFrame)
         self.verticalLayout_4.setObjectName(u"verticalLayout_4")
+        self.verticalLayout_4.setContentsMargins(-1, 4, -1, 4)
         self.verticalLayout_3 = QVBoxLayout()
         self.verticalLayout_3.setObjectName(u"verticalLayout_3")
         self.verticalLayout = QVBoxLayout()
@@ -215,16 +216,56 @@ class Ui_BitLink(object):
         self.verticalLayout_7.addLayout(self.horizontalLayout)
 
 
-        self.horizontalLayout_7.addLayout(self.verticalLayout_7)
+        self.horizontalLayout_8.addLayout(self.verticalLayout_7)
 
-        self.verticalLayout_8 = QVBoxLayout()
+        self.verticalLayout_9 = QVBoxLayout()
+        self.verticalLayout_9.setObjectName(u"verticalLayout_9")
+        self.axisRangeFrame = QFrame(BitLink)
+        self.axisRangeFrame.setObjectName(u"axisRangeFrame")
+        self.axisRangeFrame.setFrameShape(QFrame.StyledPanel)
+        self.axisRangeFrame.setFrameShadow(QFrame.Raised)
+        self.verticalLayout_8 = QVBoxLayout(self.axisRangeFrame)
+        self.verticalLayout_8.setSpacing(4)
         self.verticalLayout_8.setObjectName(u"verticalLayout_8")
+        self.verticalLayout_8.setContentsMargins(4, 0, 4, 0)
+        self.horizontalLayout_7 = QHBoxLayout()
+        self.horizontalLayout_7.setObjectName(u"horizontalLayout_7")
+        self.xMax = QLabel(self.axisRangeFrame)
+        self.xMax.setObjectName(u"xMax")
+        self.xMax.setFont(font1)
+
+        self.horizontalLayout_7.addWidget(self.xMax)
+
+        self.xMaxInput = QLineEdit(self.axisRangeFrame)
+        self.xMaxInput.setObjectName(u"xMaxInput")
+        self.xMaxInput.setFont(font1)
+
+        self.horizontalLayout_7.addWidget(self.xMaxInput)
+
+        self.yMax = QLabel(self.axisRangeFrame)
+        self.yMax.setObjectName(u"yMax")
+        self.yMax.setFont(font1)
+
+        self.horizontalLayout_7.addWidget(self.yMax)
+
+        self.yMaxInput = QLineEdit(self.axisRangeFrame)
+        self.yMaxInput.setObjectName(u"yMaxInput")
+        self.yMaxInput.setFont(font1)
+
+        self.horizontalLayout_7.addWidget(self.yMaxInput)
+
+
+        self.verticalLayout_8.addLayout(self.horizontalLayout_7)
+
+
+        self.verticalLayout_9.addWidget(self.axisRangeFrame)
+
         self.listWidget = QListWidget(BitLink)
         self.listWidget.setObjectName(u"listWidget")
         self.listWidget.setEnabled(True)
         self.listWidget.setSelectionMode(QAbstractItemView.MultiSelection)
 
-        self.verticalLayout_8.addWidget(self.listWidget)
+        self.verticalLayout_9.addWidget(self.listWidget)
 
         self.horizontalLayout_6 = QHBoxLayout()
         self.horizontalLayout_6.setObjectName(u"horizontalLayout_6")
@@ -239,10 +280,10 @@ class Ui_BitLink(object):
         self.horizontalLayout_6.addWidget(self.exportLogButton)
 
 
-        self.verticalLayout_8.addLayout(self.horizontalLayout_6)
+        self.verticalLayout_9.addLayout(self.horizontalLayout_6)
 
 
-        self.horizontalLayout_7.addLayout(self.verticalLayout_8)
+        self.horizontalLayout_8.addLayout(self.verticalLayout_9)
 
 
         self.retranslateUi(BitLink)
@@ -273,6 +314,10 @@ class Ui_BitLink(object):
         self.devButton.setText(QCoreApplication.translate("BitLink", u"...", None))
         self.logo.setText("")
         self.statusLabel.setText(QCoreApplication.translate("BitLink", u"Welcome", None))
+        self.xMax.setText(QCoreApplication.translate("BitLink", u"X_max:", None))
+        self.xMaxInput.setText("")
+        self.yMax.setText(QCoreApplication.translate("BitLink", u"Y_max:", None))
+        self.yMaxInput.setText("")
         self.loadDbButton.setText(QCoreApplication.translate("BitLink", u"Load .db File", None))
         self.exportLogButton.setText(QCoreApplication.translate("BitLink", u"Export Logs", None))
     # retranslateUi
