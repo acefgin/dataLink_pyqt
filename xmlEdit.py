@@ -192,15 +192,30 @@ def editXml(adfName=None):
             print("\nProgram terminated")
             return
     print("Device connected!")
+    
+    ssh = sshConnect(HOST, USERNAME, PASSWORD)
+    adfPath = '/adf/'
+    
     if adfName is None:
-        targets = [
-            'cxldnabit-sars-cov2-NBSC2.xml',
-            'cxldnabit-sars-cov2-SC2A2.xml',
-            'cxldnabit-sars-cov2-INSC.xml', 
-            'cxldnabit-sars-cov2-EVLT.xml',
-            'cxldnabit-sars-cov2-EVOP.xml',
-            'cxldnabit-sars-cov2-EVRT.xml'
-        ]
+        # Get list of XML files from the container's /adf/ directory
+        result = ssh.execute('docker exec cxldnabit_web find /adf/ -name "*.xml" -type f')
+        
+        if result['retval'] != 0 or not result['out']:
+            print("Failed to retrieve XML files or no XML files found in the container.")
+            print("Error:", ''.join(result['err']))
+            ssh.close()
+            return
+        
+        targets = []
+        for line in result['out']:
+            file_path = line.strip()
+            file_name = os.path.basename(file_path)
+            targets.append(file_name)
+        
+        if not targets:
+            print("No XML files found in the container's /adf/ directory.")
+            ssh.close()
+            return
         
         print("\nAvailable targets:")
         for i, target in enumerate(targets, 1):
@@ -208,19 +223,19 @@ def editXml(adfName=None):
             
         while True:
             try:
-                choice = int(input("\nSelect target number (1-6): "))
-                if 1 <= choice <= 7:
+                choice = int(input(f"\nSelect target number (1-{len(targets)}): "))
+                if 1 <= choice <= len(targets):
                     adfName = targets[choice-1]
                     break
-                print("Please enter a number between 1 and 76")
+                print(f"Please enter a number between 1 and {len(targets)}")
             except ValueError:
                 print("Please enter a valid number")
+        
         if not adfName:
-            adfName = 'cxldnabit-sars-cov2-SC2A2.xml'
-            
-    ssh = sshConnect(HOST, USERNAME, PASSWORD)
-    adfPath = '/adf/'
-
+            print("No file selected. Exiting.")
+            ssh.close()
+            return
+    
     # cp file from cxldnabit_web:/adf/{adfName} to /home/torizon/
     ssh.execute(f'docker cp cxldnabit_web:{adfPath}{adfName} /home/torizon/')
     downloadFile(adfName)
@@ -239,9 +254,9 @@ def editXml(adfName=None):
         return
     
     # remove the edited file at the remote host
-    ssh.execute(f'rm {initFilePath}')
-
-
+    ssh.execute(f'rm /home/torizon/{adfName}')
+    
+    ssh.close()
     print("File successfully uploaded and copied to required locations!")
 
 if __name__ == '__main__':
