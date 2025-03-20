@@ -187,7 +187,14 @@ def createJson(dbPath = 'cxl.db'):
     # Check if Runs table is empty
     if dfDict['Runs'].empty:
         return None, None
-    bitrunsObj = BIT_Runs(dfDict)
+    
+    # Read device ID lookup table
+    try:
+        deviceID_lookup = pd.read_csv('deviceID_lookup.csv', dtype=str)
+    except:
+        deviceID_lookup = None
+        
+    bitrunsObj = BIT_Runs(dfDict, deviceID_lookup)
     jsonFilePath = bitrunsObj.jsonBuilder()
     return jsonFilePath, bitrunsObj
 

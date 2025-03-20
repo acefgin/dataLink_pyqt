@@ -13,6 +13,9 @@ from io import StringIO
 import socket, json
 from pathlib import Path
 from datetime import datetime
+import time
+
+VERSION = '0.3.2'
 
 # A wrapper of paramiko.SSHClient to execute command with sudo
 class SshClient:
@@ -65,9 +68,11 @@ class BitLink_Widget(QWidget, BitLink_Form):
 
         self.devModeFlag = False
 
+        self.verLabel.setText(f'v{VERSION}')
         self.logo.setPixmap(QPixmap(':/CXL-logo-55x55.png'))
 
         self.listWidget.setVisible(False)
+        self.axisRangeFrame.setVisible(False)
         self.exportLogButton.setVisible(False)
         self.loadDbButton.setVisible(False)
         self.displayNameLabel.setVisible(False)
@@ -77,6 +82,7 @@ class BitLink_Widget(QWidget, BitLink_Form):
         self.exportRunsButton.clicked.connect(self.exportRuns)
         self.uploadRunsButton.clicked.connect(self.backupRuns)
         self.updateBitOsButton.clicked.connect(self.updateBitos)
+        self.resetDbButton.clicked.connect(self.resetDb)
         self.uploadTemplateButton.clicked.connect(self.uploadTemplate)
         self.connectDeviceButton.clicked.connect(self.sshConnect)
         self.devButton.clicked.connect(self.toggleDevMode)
@@ -117,7 +123,7 @@ class BitLink_Widget(QWidget, BitLink_Form):
             self.updateBitOsButton.setEnabled(True)
             self.uploadTemplateButton.setEnabled(True)
 
-    # check if user account loged in
+    # check if user account logged in
     def isUserLoggedIn(self):
         if self.userSession is None:
             self.updateBitOsButton.setEnabled(False)
@@ -134,6 +140,7 @@ class BitLink_Widget(QWidget, BitLink_Form):
         if self.jsonFilePath is not None:
             self.uploadRunsButton.setEnabled(True)
             self.listWidget.setVisible(True)
+            self.axisRangeFrame.setVisible(True)
 
     def sshConnect(self):
         try:
@@ -166,6 +173,18 @@ class BitLink_Widget(QWidget, BitLink_Form):
             self.loginFrame.hide()
     
     def exportRuns(self):
+        try:
+            x_max = float(self.xMaxInput.text()) if self.xMaxInput.text() else 30
+            y_max = float(self.yMaxInput.text()) if self.yMaxInput.text() else 500
+            
+            if x_max <= 0 or y_max <= 0:
+                self.statusLabel.setText('Axis range must be greater than 0')
+                return
+            
+        except ValueError:
+            self.statusLabel.setText('Invalid axis range values')
+            return
+
         selectedItems = self.listWidget.selectedItems()
         # Extract the IDs of the selected items
         selectedIds = []
@@ -174,7 +193,8 @@ class BitLink_Widget(QWidget, BitLink_Form):
             itemText = item.text()
             runId = itemText.split(' | ')[0].split(': ')[1]
             selectedIds.append(runId)  # Assuming IDs are integers
-        self.runsObj.exportRuns(selectedIds)
+        
+        self.runsObj.exportRuns(selectedIds, axis_range={'x_max': x_max, 'y_max': y_max})
         
     def backupRuns(self):
         selected_items = self.listWidget.selectedItems()
@@ -226,7 +246,37 @@ class BitLink_Widget(QWidget, BitLink_Form):
             extractJsonSubset(self.jsonFilePath, outputFile, selected_ids)
             self.statusLabel.setText(f"Selected items extracted to {outputFile}")
             return outputFile
+    
+    def resetDb(self):
+        # Prompt user to confirm this action would erase all runs data
+        reply = QMessageBox.warning(self, 'WARNING: Database Reset', 
+                                  'WARNING: This action will permanently delete ALL run data and cannot be undone!\n\n'
+                                  'Are you absolutely sure you want to continue?',
+                                  QMessageBox.Yes | QMessageBox.No,
+                                  QMessageBox.No)
+        if reply == QMessageBox.No:
+            return
 
+        # Stop and remove all containers
+        self.statusLabel.setText('Stopping BitOS...')
+        QApplication.processEvents()
+        
+        ret = self.ssh.execute('docker stop $(docker ps -a -q) && docker rm $(docker ps -a -q)', sudo=True)
+        ret = self.ssh.execute('docker volume rm sqlite', sudo=True)
+        QApplication.processEvents()
+
+        # restart docker-compose service
+        self.statusLabel.setText('Restarting BitOS...')
+        QApplication.processEvents()
+
+        if ret['err']:
+            self.statusLabel.setText(f'Failed to reset database: {ret["err"]}')
+        else:
+            self.statusLabel.setText('Database reset successfully')
+
+        ret = self.ssh.execute('systemctl restart docker-compose', sudo=True)
+        QApplication.processEvents()
+        
     def updateBitos(self):
         try:
             # copy .tar to /var/rootdirs/home/torizon/
@@ -247,8 +297,6 @@ class BitLink_Widget(QWidget, BitLink_Form):
             
             # Ensure target directory exists
             ret = self.ssh.execute(f'mkdir -p {target_dir}', sudo=True)
-            QApplication.processEvents()
-            
             ret = self.ssh.execute(f'chmod 777 {target_dir}', sudo=True)
             QApplication.processEvents()
             
@@ -283,91 +331,244 @@ class BitLink_Widget(QWidget, BitLink_Form):
                 image_name = ret['out'][0].strip().split(': ')[1]
             except (IndexError, KeyError) as e:
                 self.statusLabel.setText(f'Invalid docker load output: {ret["out"]}')
+                print(f"Invalid docker load output: {ret['out']}")
                 return
                 
             # Get sha256 ID using docker inspect
-            inspect_ret = self.ssh.execute(f'docker inspect --format="{{{{.Id}}}}" {image_name}', sudo=True)
-            QApplication.processEvents()
+            # Add retry logic to ensure image is loaded
+            max_retries = 5
+            retry_delay = 2  # seconds
+            new_image_id = None
             
-            if not inspect_ret['out']:
-                self.statusLabel.setText(f'Failed to inspect new image: {inspect_ret["err"]}')
+            for attempt in range(max_retries):
+                inspect_ret = self.ssh.execute(f'docker inspect --format="{{{{.Id}}}}" {image_name}', sudo=True)
+                if inspect_ret['out']:
+                    new_image_id = inspect_ret['out'][0].strip()
+                    break
+                else:
+                    print(f"Attempt {attempt + 1}: Image not ready yet, waiting...")
+                    self.statusLabel.setText(f'Waiting for image load to complete ({attempt + 1}/{max_retries})...')
+                    QApplication.processEvents()
+                    time.sleep(retry_delay)
+            
+            if new_image_id is None:
+                self.statusLabel.setText(f'Failed to inspect new image after {max_retries} attempts')
                 return
                 
-            new_image_id = inspect_ret['out'][0].strip()
-
             # Get sha256 ID of old image before deleting
-            imName = 'cxlthylacine/bitos:1.0_v2MB'
-            ret = self.ssh.execute(f'docker inspect --format="{{{{.Id}}}}" {imName}', sudo=True)
-            QApplication.processEvents()
-            
-            old_image_id = ret['out'][0].strip() if ret['out'] else 'unknown'
-            
-            # Delete old image
-            self.statusLabel.setText('Removing old image...')
-            QApplication.processEvents()
-            
-            ret = self.ssh.execute(f'docker rmi {old_image_id}', sudo=True)
+            repository = 'cxlthylacine/bitos'
+            self.statusLabel.setText('Checking current BitOS version...')
             QApplication.processEvents()
 
-            # tag the image to cxlthylacine/bitos:1.0_v2MB
+            ret = self.ssh.execute(f'docker images {repository} --format="{{{{.Tag}}}}"', sudo=True)
+            print(f"Docker images command output: {ret}")  # Print command output for debugging
             
-            ret = self.ssh.execute(f'docker tag {new_image_id} cxlthylacine/bitos:1.0_v2MB', sudo=True)
-            QApplication.processEvents()
+            # Initialize old image variables
+            old_image_id = 'no_previous_image'
+            old_image_tag = 'none'
+            old_image_backup = None  # For storing old image temporary tag
             
-            ret = self.ssh.execute(f'docker rmi {image_name}', sudo=True)
-            QApplication.processEvents()
+            # If old image exists, get its info
+            if ret['out']:
+                try:
+                    old_image_tag = ret['out'][0].strip()
+                    imName = f'{repository}:{old_image_tag}'
+                    inspect_ret = self.ssh.execute(f'docker inspect --format="{{{{.Id}}}}" {imName}', sudo=True)
+                    
+                    if inspect_ret['out']:
+                        old_image_id = inspect_ret['out'][0].strip()
+                        
+                        # Create temporary tag for old image before deletion
+                        old_image_backup = f'{repository}:backup_{datetime.now().strftime("%Y%m%d_%H%M%S")}'
+                        ret = self.ssh.execute(f'docker tag {old_image_id} {old_image_backup}', sudo=True)
+                        if ret['err']:
+                            print(f"Warning: Failed to create backup tag: {ret['err']}")
+                        
+                        # Only try to delete if old image was found
+                        self.statusLabel.setText('Removing old image...')
+                        QApplication.processEvents()
+                        ret = self.ssh.execute(f'docker rmi {imName}', sudo=True)  # Only delete old tag, keep backup
+                except Exception as e:
+                    print(f"Warning when handling old image: {str(e)}")
+                    # Continue execution, don't interrupt update process
             
-            self.statusLabel.setText('Restarting BitOS...')
-            QApplication.processEvents()
+            # Set common image name
+            common_image = 'cxlthylacine/bitos:v2MB'
             
-            # Stop and restart docker-compose service
-            ret = self.ssh.execute('systemctl restart docker-compose', sudo=True)
-            QApplication.processEvents()
+            try:
+                # Tag new image
+                ret = self.ssh.execute(f'docker tag {new_image_id} {common_image}', sudo=True)
+                if ret['err']:
+                    raise Exception(f"Failed to tag new image: {ret['err']}")
+                
+                # Delete temporary image name
+                ret = self.ssh.execute(f'docker rmi {image_name}', sudo=True)
+                
+                # Update docker-compose.yml
+                compose_file = '/var/sota/storage/docker-compose/docker-compose.yml'
+                sed_cmd = (
+                    f'sed -i'
+                    f' "/^  cxldnabit:/,/^  [a-z]/ '
+                    f's|image: .*|image: {common_image}|"'
+                    f' {compose_file}'
+                )
+                ret = self.ssh.execute(sed_cmd, sudo=True)
+                
+                # If everything is ok, delete backup image
+                if old_image_backup:
+                    ret = self.ssh.execute(f'docker rmi {old_image_backup}', sudo=True)
+                    if ret['err']:
+                        print(f"Warning: Failed to remove backup image: {ret['err']}")
+                
+                # Restart services
+                self.statusLabel.setText('Restarting BitOS...')
+                QApplication.processEvents()
+                
+                ret = self.ssh.execute('systemctl restart docker-compose', sudo=True)
+                QApplication.processEvents()
 
-            # Delete the tar file
-            ret = self.ssh.execute(f'rm -rf {target}', sudo=True)
-            QApplication.processEvents()
-            
-            # Record update time and version info
-            timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            version_info = {
-                'timestamp': timestamp,
-                'new_image': filename,
-                'old_image_id': old_image_id,
-                'new_image_id': new_image_id,
-                'status': 'success'
-            }
+                # Delete tar file
+                ret = self.ssh.execute(f'rm -rf {target}', sudo=True)
+                
+                # Record update information
+                timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                version_info = {
+                    'timestamp': timestamp,
+                    'new_image': filename,
+                    'old_image_id': old_image_id,
+                    'old_image_tag': old_image_tag,
+                    'new_image_id': new_image_id,
+                    'status': 'success',
+                    'update_type': 'fresh_install' if old_image_id == 'no_previous_image' else 'update'
+                }
 
-            # Write version info to remote log file
-            version_log = '/var/rootdirs/home/torizon/version_history.json'
-
-            update_cmd = f"""
-            echo '{json.dumps(version_info)}' >> {version_log}
-            """
-            ret = self.ssh.execute(update_cmd, sudo=True)
-            QApplication.processEvents()
-            
-            self.statusLabel.setText(f'BitOS updated to version: {new_image_id[7:13]}!')
-            QApplication.processEvents()
+                # Write version history
+                version_log = '/var/rootdirs/home/torizon/version_history.json'
+                update_cmd = f"""
+                echo '{json.dumps(version_info)}' >> {version_log}
+                """
+                ret = self.ssh.execute(update_cmd, sudo=True)
+                
+                self.statusLabel.setText(f'BitOS updated to version: {new_image_id[7:13]}!')
+                QApplication.processEvents()
+                
+            except Exception as e:
+                # If update fails, try to restore old image
+                if old_image_backup:
+                    self.statusLabel.setText('Update failed, restoring previous version...')
+                    QApplication.processEvents()
+                    
+                    try:
+                        # Delete failed new tag
+                        self.ssh.execute(f'docker rmi {common_image}', sudo=True)
+                        # Restore old image to common name
+                        ret = self.ssh.execute(f'docker tag {old_image_backup} {common_image}', sudo=True)
+                        if ret['err']:
+                            raise Exception(f"Failed to restore old image: {ret['err']}")
+                        # Delete backup tag
+                        self.ssh.execute(f'docker rmi {old_image_backup}', sudo=True)
+                        
+                        self.statusLabel.setText('Previous version restored successfully')
+                    except Exception as restore_error:
+                        print(f"Error during restoration: {restore_error}")
+                        self.statusLabel.setText('Failed to restore previous version')
+                
+                # Record failure information
+                try:
+                    timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                    version_info = {
+                        'timestamp': timestamp,
+                        'attempted_image': filename if 'filename' in locals() else 'unknown',
+                        'error': str(e),
+                        'status': 'failed',
+                        'restoration': 'successful' if old_image_backup else 'not_needed'
+                    }
+                    
+                    version_log = '/var/rootdirs/home/torizon/version_history.json'
+                    update_cmd = f"""
+                    echo '{json.dumps(version_info)}' >> {version_log}
+                    """
+                    self.ssh.execute(update_cmd, sudo=True)
+                except:
+                    print("Failed to log error information")
+                
+                raise  # Re-raise exception to trigger outer error handling
             
         except Exception as e:
             self.statusLabel.setText(f'Update failed: {str(e)}')
+            import traceback
+            print(f"Error details:\n{traceback.format_exc()}")
             QApplication.processEvents()
+            
+            # Record failure information
+            try:
+                timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                version_info = {
+                    'timestamp': timestamp,
+                    'attempted_image': filename if 'filename' in locals() else 'unknown',
+                    'error': str(e),
+                    'status': 'failed',
+                    'restoration': 'not_needed'
+                }
+                
+                version_log = '/var/rootdirs/home/torizon/version_history.json'
+                update_cmd = f"""
+                echo '{json.dumps(version_info)}' >> {version_log}
+                """
+                self.ssh.execute(update_cmd, sudo=True)
+            except:
+                print("Failed to log error information")
     
     def uploadTemplate(self):
-        dialog = QFileDialog(self, windowTitle='Select package directory')
-        source = dialog.getExistingDirectory()
-        dirtName = os.path.basename(source)
-        target = '/var/rootdirs/home/torizon/'+ dirtName
-        ADFPath = target + f'/{dirtName}.xml'
-        print(source, dirtName, target, ADFPath)
-        
-        copyDir2Remote(self.host, self.username, self.password, source, target)
-        
-        stdin, stdout, stderr = self.ssh.client.exec_command(f'docker cp {ADFPath} cxldnabit_web:/adf/ && rm -rf {ADFPath} && docker cp {target} cxldnabit_web:/templates/instructions/custom && rm -rf {target}')
-        
-        stdin, stdout, stderr = self.ssh.client.exec_command('echo "Package is uploaded!"')
-        self.statusLabel.setText(stdout.read().decode('utf-8'))
+        try:
+            dialog = QFileDialog(self, windowTitle='Select package directory')
+            source = dialog.getExistingDirectory()
+            if not source:  # User cancelled selection
+                return
+            
+            dirtName = os.path.basename(source)
+            target = '/var/rootdirs/home/torizon/'+ dirtName
+
+            # Find subfolders
+            templateFolderList = [os.path.basename(f.path) for f in os.scandir(source) if f.is_dir()]
+            
+            # Find XML files
+            xml_files = [f for f in os.listdir(source) if f.endswith('.xml')]
+            if not xml_files:
+                self.statusLabel.setText("Error: No XML file found in selected directory")
+                return
+            
+            xmlFile = xml_files[0]
+            ADFPath = target + f'/{xmlFile}'
+            
+            # Copy directory to remote
+            self.statusLabel.setText("Copying files to device...")
+            QApplication.processEvents()
+            copyDir2Remote(self.host, self.username, self.password, source, target)
+
+            # Build upload command
+            uploadCmd = f'docker cp \'{ADFPath}\' cxldnabit_web:/adf/'
+            if templateFolderList:
+                folder = templateFolderList[0]
+                path = target + f'/{folder}'
+                uploadCmd += f' && docker cp \'{path}\' cxldnabit_web:/templates/instructions/custom'
+
+            uploadCmd += f' && rm -rf \'{target}\''
+
+            # Execute command
+            self.statusLabel.setText("Uploading template...")
+            QApplication.processEvents()
+            stdin, stdout, stderr = self.ssh.client.exec_command(uploadCmd)
+            
+            # Check command execution result
+            if stderr.read():
+                self.statusLabel.setText("Error uploading template")
+                return
+            
+            self.statusLabel.setText("Template uploaded successfully!")
+            
+        except Exception as e:
+            self.statusLabel.setText(f"Error: {str(e)}")
     
     def toggleDevMode(self):
         if not self.devModeFlag:

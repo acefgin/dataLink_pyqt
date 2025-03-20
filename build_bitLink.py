@@ -1,4 +1,5 @@
 import PyInstaller.__main__, os, shutil
+from bitLink import VERSION
 
 PyInstaller.__main__.run([
     'bitLink.py',
@@ -8,11 +9,12 @@ PyInstaller.__main__.run([
     '--onefile',
     '--windowed',
     '--icon=bitLink.ico',
+    '--add-data=.env;.',
     '--distpath=./',
-    '-n=Thy_BitLink',
+    f'-n=Thy_BitLink_v{VERSION}',
 ])
 
 # remove the build directory
 shutil.rmtree('build')
 # remove the spec file 
-os.remove('./Thy_BitLink.spec')
+os.remove(f'./Thy_BitLink_v{VERSION}.spec')
