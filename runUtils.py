@@ -2,6 +2,7 @@ import os, json
 from pathlib import Path
 import pandas as pd
 import logging
+import time
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -141,7 +142,18 @@ class BIT_Runs:
         # DeviceSN_SoftwareVersion_#ofRuns.json
         if jsonList:
             numOfRuns = len(jsonList)
-            jsonFileName = f'{jsonList[0]["deviceSN"]}_{jsonList[0]["softwareVersion"]}_{numOfRuns} run records.json'
+            
+            # Get deviceSN and softwareVersion from the first run
+            deviceSN = jsonList[0]["deviceSN"]
+            softwareVersion = jsonList[0]["softwareVersion"]
+            
+            # Use timestamp for legacy databases
+            if deviceSN == "LEGACY" or softwareVersion == "NA":
+                timestamp = int(time.time())
+                jsonFileName = f'LEGACY_DB_{timestamp}_{numOfRuns} run records.json'
+            else:
+                jsonFileName = f'{deviceSN}_{softwareVersion}_{numOfRuns} run records.json'
+                
             jsonFile = savePath / jsonFileName
             try:
                 with open(jsonFile, 'w') as file:
@@ -274,7 +286,13 @@ class BIT_Runs:
         operatorId = testInfo['UserId']
         deviceSN = testInfo['DeviceSN']
         softwareVersion = testInfo['SoftwareVersion']
-        ruid = f'{deviceSN}-{id}'
+        
+        # For older databases without DeviceSN, use a common identifier
+        if deviceSN == "NA":
+            deviceSN = "LEGACY"
+            ruid = f'{deviceSN}-{id}'
+        else:
+            ruid = f'{deviceSN}-{id}'
 
         jsonDict = {'ruid': ruid, 'sampleId': sampleId, 'barcode': barcode, 'assayName': assayName, 'overallResult': overallResult, 'createdDate': createdDate, \
                     'detectionPeriod': detectionPeriod, 'operatorId': operatorId, 'deviceSN': deviceSN, 'softwareVersion': softwareVersion,\
@@ -290,8 +308,35 @@ class BIT_Runs:
         
         targetRow = runsTb.loc[runsTb['Id'] == runId]
         
-        sampleId, barcode, createdDate, comments, assayId, OverallResult, userId, deviceSN, softwareVersion = \
-            targetRow[['SampleId', 'Barcode', 'CreatedDate', 'Comments', 'AssayDefinitionId', 'Result', 'UserId', 'DeviceSN', 'SoftwareVersion']].values[0]
+        # Check if DeviceSN and SoftwareVersion columns exist
+        columns_to_get = ['SampleId', 'Barcode', 'CreatedDate', 'Comments', 'AssayDefinitionId', 'Result', 'UserId']
+        has_device_sn = 'DeviceSN' in runsTb.columns
+        has_software_version = 'SoftwareVersion' in runsTb.columns
+        
+        if has_device_sn:
+            columns_to_get.append('DeviceSN')
+        if has_software_version:
+            columns_to_get.append('SoftwareVersion')
+            
+        # Log for debugging
+        if not has_device_sn or not has_software_version:
+            logging.info(f"Legacy database detected - DeviceSN exists: {has_device_sn}, SoftwareVersion exists: {has_software_version}")
+            
+        # Get values from the row
+        values = targetRow[columns_to_get].values[0]
+        
+        # Assign values to variables
+        if len(columns_to_get) == 7:  # No DeviceSN and SoftwareVersion
+            sampleId, barcode, createdDate, comments, assayId, OverallResult, userId = values
+            deviceSN = "NA"  # Default value
+            softwareVersion = "NA"  # Default value
+            logging.info(f"Using default values for runId {runId}: DeviceSN={deviceSN}, SoftwareVersion={softwareVersion}")
+        elif len(columns_to_get) == 8:  # Only DeviceSN exists
+            sampleId, barcode, createdDate, comments, assayId, OverallResult, userId, deviceSN = values
+            softwareVersion = "NA"  # Default value
+            logging.info(f"Using default value for runId {runId}: SoftwareVersion={softwareVersion}")
+        else:  # Both DeviceSN and SoftwareVersion exist
+            sampleId, barcode, createdDate, comments, assayId, OverallResult, userId, deviceSN, softwareVersion = values
         
         overallResultStr = None
 

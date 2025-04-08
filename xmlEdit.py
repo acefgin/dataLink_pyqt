@@ -114,7 +114,7 @@ def downloadFile(filename, source_dir='/home/torizon/'):
         source_dir: Source directory on remote host, defaults to /home/torizon/
         
     Returns:
-        None
+        str: Full path to the downloaded file
     """
 
     ssh = SshClient(HOST, 22, USERNAME, PASSWORD)
@@ -132,6 +132,8 @@ def downloadFile(filename, source_dir='/home/torizon/'):
     finally:
         sftp.close()
         ssh.close()
+    
+    return target_path
 
 def uploadFile(source, target, host = HOST, username = USERNAME, password = PASSWORD):
     try:
@@ -238,26 +240,50 @@ def editXml(adfName=None):
     
     # cp file from cxldnabit_web:/adf/{adfName} to /home/torizon/
     ssh.execute(f'docker cp cxldnabit_web:{adfPath}{adfName} /home/torizon/')
-    downloadFile(adfName)
+    local_file_path = downloadFile(adfName)
 
     # prompt user to edit the xml file
-    input(f"Please edit {adfName} in your text editor, save the file, and press Enter when done...")
+    print(f"File downloaded to: {local_file_path}")
+    input(f"Please edit {local_file_path} in your text editor, save the file, and press Enter when done...")
+
+    # Check if file exists and has content before uploading
+    if not os.path.exists(local_file_path):
+        print(f"Error: {local_file_path} not found. Upload aborted.")
+        ssh.close()
+        return
+        
+    if os.path.getsize(local_file_path) == 0:
+        print(f"Warning: {local_file_path} is empty. Are you sure you want to upload an empty file? (y/n)")
+        confirm = input().lower()
+        if confirm != 'y':
+            print("Upload aborted.")
+            ssh.close()
+            return
 
     # Upload the edited file back to remote host
+    upload_success = False
     try:
-        uploadFile(adfName, '/home/torizon/')
+        uploadFile(local_file_path, '/home/torizon/')
         ssh.execute(f'docker cp /home/torizon/{adfName} cxldnabit_web:{adfPath}')
         initFilePath = f'/CxlDnaBit/InitialStartUpData/adf/{adfName}'
         ssh.execute(f'docker cp /home/torizon/{adfName} cxldnabit_web:{initFilePath}')
+        upload_success = True
     except Exception as e:
         print(f"Error uploading file: {str(e)}")
-        return
-    
-    # remove the edited file at the remote host
-    ssh.execute(f'rm /home/torizon/{adfName}')
-    
-    ssh.close()
-    print("File successfully uploaded and copied to required locations!")
+    finally:
+        # Always clean up temporary files on remote host, regardless of success or failure
+        print("Cleaning up temporary files...")
+        cleanup_result = ssh.execute(f'rm -f /home/torizon/{adfName}')
+        if cleanup_result['retval'] != 0:
+            print(f"Warning: Failed to remove temporary file on remote host: {''.join(cleanup_result['err'])}")
+        
+        ssh.close()
+        
+        if upload_success:
+            print("File successfully uploaded and copied to required locations!")
+        else:
+            print("Upload process failed or was incomplete.")
+            return
 
 if __name__ == '__main__':
     editXml()
