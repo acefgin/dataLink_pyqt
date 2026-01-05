@@ -1,0 +1,12 @@
+# Logs
+logs
+*.log
+*.db
+.env
+
+# Editor directories and files
+__pycache__
+build
+DBs
+upx-4.2.4-win64
+json
