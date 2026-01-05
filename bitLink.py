@@ -15,7 +15,7 @@ from pathlib import Path
 from datetime import datetime
 import time
 
-VERSION = '0.3.2'
+VERSION = '0.4.0'
 
 # A wrapper of paramiko.SSHClient to execute command with sudo
 class SshClient:
@@ -249,8 +249,8 @@ class BitLink_Widget(QWidget, BitLink_Form):
     
     def resetDb(self):
         # Prompt user to confirm this action would erase all runs data
-        reply = QMessageBox.warning(self, 'WARNING: Database Reset', 
-                                  'WARNING: This action will permanently delete ALL run data and cannot be undone!\n\n'
+        reply = QMessageBox.warning(self, 'WARNING: Factory Reset', 
+                                  'WARNING: This action will permanently delete ALL run data, templates, and ADF files and cannot be undone!\n\n'
                                   'Are you absolutely sure you want to continue?',
                                   QMessageBox.Yes | QMessageBox.No,
                                   QMessageBox.No)
@@ -263,6 +263,8 @@ class BitLink_Widget(QWidget, BitLink_Form):
         
         ret = self.ssh.execute('docker stop $(docker ps -a -q) && docker rm $(docker ps -a -q)', sudo=True)
         ret = self.ssh.execute('docker volume rm sqlite', sudo=True)
+        ret = self.ssh.execute('docker volume rm templates', sudo=True)
+        ret = self.ssh.execute('docker volume rm adffiles', sudo=True)
         QApplication.processEvents()
 
         # restart docker-compose service
